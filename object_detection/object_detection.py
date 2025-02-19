@@ -79,24 +79,24 @@ def vmap_gradient_computation1(model, theta, y, my_spline, key):
     # coeffs = jax.vmap(model)(y, False, key)
     dividing_line = 160
     chunk1 = coeffs[:, :dividing_line]
-    # chunk2 = coeffs[:, dividing_line:]
+    chunk2 = coeffs[:, dividing_line:]
     # chunk2 = coeffs[:, dividing_line:2*dividing_line]
     # chunk3 = coeffs[:, 2*dividing_line:3*dividing_line]
     # chunk4 = coeffs[:, 3*dividing_line:]
     spline_curve_vals1, _, _ = my_spline(chunk1.T)
-    # spline_curve_vals2, _, _ = my_spline(chunk2.T)
+    spline_curve_vals2, _, _ = my_spline(chunk2.T)
     exped1 = jnp.exp(spline_curve_vals1)
-    # exped2 = jnp.exp(spline_curve_vals2)
+    exped2 = jnp.exp(spline_curve_vals2)
     integrals1 = jax.numpy.trapezoid(exped1, my_spline.t_values, axis=0)
-    # integrals2 = jax.numpy.trapezoid(exped2, my_spline.t_values, axis=0)
+    integrals2 = jax.numpy.trapezoid(exped2, my_spline.t_values, axis=0)
 
     theta = einops.rearrange(theta, 'b d1 d2 -> b (d1 d2)')
     one_hotted1 = one_hot_nearest_index(my_spline.t_values, theta[:,0].reshape(-1))
-    # one_hotted2 = one_hot_nearest_index(my_spline.t_values, theta[:,1].reshape(-1))
+    one_hotted2 = one_hot_nearest_index(my_spline.t_values, theta[:,1].reshape(-1))
 
     nums1 = jnp.diag(jnp.matmul(one_hotted1, spline_curve_vals1))
-    # nums2 = jnp.diag(jnp.matmul(one_hotted2, spline_curve_vals2))
-    return (-1*nums1 + integrals1).mean() #+ (-1*nums2 + integrals2).mean()
+    nums2 = jnp.diag(jnp.matmul(one_hotted2, spline_curve_vals2))
+    return (-1*nums1 + integrals1).mean() + (-1*nums2 + integrals2).mean()
 
 
 @eqx.filter_jit
@@ -136,7 +136,7 @@ def main():
     is_biggan = False
     dim_mults = [1,1,1]
     hidden_size = 32
-    out_dim = nknots
+    out_dim = 2*nknots
     heads = 4
     dim_head = 64
     dropout_rate = 0.3
@@ -199,19 +199,19 @@ def main():
     coeffs = jax.vmap(to_vmap)(images)
     dividing_line = 160
     chunk1 = coeffs[:, :dividing_line]
-    # chunk2 = coeffs[:, dividing_line:2*dividing_line]
+    chunk2 = coeffs[:, dividing_line:2*dividing_line]
     # chunk3 = coeffs[:, 2*dividing_line:3*dividing_line]
     # chunk4 = coeffs[:, 3*dividing_line:]
     spline_curve_vals1, _, _ = my_spline(chunk1.T)
-    # spline_curve_vals2, _, _ = my_spline(chunk2.T)
+    spline_curve_vals2, _, _ = my_spline(chunk2.T)
     # spline_curve_vals3, _, _ = my_spline(chunk3.T)
     # spline_curve_vals4, _, _ = my_spline(chunk4.T)
     exped1 = jnp.exp(spline_curve_vals1)
-    # exped2 = jnp.exp(spline_curve_vals2)
+    exped2 = jnp.exp(spline_curve_vals2)
     # exped3 = jnp.exp(spline_curve_vals3)
     # exped4 = jnp.exp(spline_curve_vals4)
     theta = einops.rearrange(locs, 'b d1 d2 -> b (d1 d2)')
-    i = 5
+    i = 6
     plt.plot(my_spline.t_values, exped1[:,i])
     plt.axvline(theta[i][0], c='r')
 

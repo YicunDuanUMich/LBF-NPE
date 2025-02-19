@@ -44,7 +44,7 @@ def generate(num_images):
     prior = CatalogPrior(max_objects = max_objects,
                         img_height = img_height,
                         img_width = img_width,
-                        min_flux = 2*background_intensity,
+                        min_flux = 0.1*background_intensity,
                         device=device)
 
     image_attributes = ImageAttributes(img_height = img_height,
@@ -211,9 +211,12 @@ def main():
     # exped3 = jnp.exp(spline_curve_vals3)
     # exped4 = jnp.exp(spline_curve_vals4)
     theta = einops.rearrange(locs, 'b d1 d2 -> b (d1 d2)')
-    i = 6
+    i = 21
     plt.plot(my_spline.t_values, exped1[:,i])
     plt.axvline(theta[i][0], c='r')
+    plt.plot(my_spline.t_values, exped2[:,i])
+    plt.axvline(theta[i][1], c='r')
+    plt.imshow(images[i][0])
 
 
 if __name__ == "__main__":

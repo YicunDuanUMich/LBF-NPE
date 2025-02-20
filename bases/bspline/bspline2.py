@@ -6,7 +6,6 @@ from torch.distributions.multinomial import Multinomial
 from scipy.interpolate import BSpline
 import numpy as np
 from torch.distributions import MultivariateNormal, Normal, RelaxedOneHotCategorical
-import tqdm
 import matplotlib.pyplot as plt
 import functools
 from torch.distributions import LogisticNormal
@@ -74,7 +73,7 @@ def vmap_gradient_computation(model, theta, y, my_spline):
 
     one_hotted = one_hot_nearest_index(my_spline.t_values, theta.reshape(-1))
     nums = jnp.diag(jnp.matmul(one_hotted, spline_curve_vals))
-    return (-1*nums + integrals).mean()
+    return (-1*nums + jnp.log(integrals)).mean()
 
 
 @eqx.filter_jit
@@ -134,7 +133,7 @@ def main():
     coeffs = jax.vmap(model)(y)
     spline_curve_vals, _, _ = my_spline(coeffs.T)
     exped = jnp.exp(spline_curve_vals)
-    i = 10
+    i = 14
     plt.plot(my_spline.t_values, exped[:,i])
     plt.axvline(theta[i], c='r')
 

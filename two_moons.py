@@ -63,7 +63,6 @@ from torch.distributions.multinomial import Multinomial
 from scipy.interpolate import BSpline
 import numpy as np
 from torch.distributions import MultivariateNormal, Normal, RelaxedOneHotCategorical
-import tqdm
 import matplotlib.pyplot as plt
 import functools
 from torch.distributions import LogisticNormal
@@ -104,7 +103,7 @@ def vmap_gradient_computation1(model, theta, y, my_spline):
 
     one_hotted = one_hot_nearest_index(my_spline.t_values, theta[:,0].reshape(-1))
     nums = jnp.diag(jnp.matmul(one_hotted, spline_curve_vals))
-    return (-1*nums + integrals).mean()
+    return (-1*nums + jnp.log(integrals)).mean()
 
 def vmap_gradient_computation2(model, theta, y, my_spline):
     coeffs = jax.vmap(model)(y)
@@ -115,7 +114,7 @@ def vmap_gradient_computation2(model, theta, y, my_spline):
 
     one_hotted = one_hot_nearest_index(my_spline.t_values, theta[:,1].reshape(-1))
     nums = jnp.diag(jnp.matmul(one_hotted, spline_curve_vals))
-    return (-1*nums + integrals).mean()
+    return (-1*nums + jnp.log(integrals)).mean()
 
 
 @eqx.filter_jit
@@ -190,7 +189,7 @@ def main():
     coeffs1 = jax.vmap(model_dim1)(y)
     spline_curve_vals1, _, _ = my_spline(coeffs1.T)
     exped1 = jnp.exp(spline_curve_vals1)
-    i = 5
+    i = 11
     plt.plot(my_spline.t_values, exped1[:,i])
     plt.axvline(theta[i][0], c='r')
 
@@ -202,7 +201,7 @@ def main():
     coeffs2 = jax.vmap(model_dim2)(y)
     spline_curve_vals2, _, _ = my_spline(coeffs2.T)
     exped2 = jnp.exp(spline_curve_vals2)
-    i = 3
+    i = 9
     e1 = exped1[:,i]
     e2 = exped2[:,i]
 

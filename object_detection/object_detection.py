@@ -96,7 +96,7 @@ def vmap_gradient_computation1(model, theta, y, my_spline, key):
 
     nums1 = jnp.diag(jnp.matmul(one_hotted1, spline_curve_vals1))
     nums2 = jnp.diag(jnp.matmul(one_hotted2, spline_curve_vals2))
-    return (-1*nums1 + integrals1).mean() + (-1*nums2 + integrals2).mean()
+    return (-1*nums1 + jnp.log(integrals1)).mean() + (-1*nums2 + jnp.log(integrals2)).mean()
 
 
 @eqx.filter_jit
@@ -211,7 +211,7 @@ def main():
     # exped3 = jnp.exp(spline_curve_vals3)
     # exped4 = jnp.exp(spline_curve_vals4)
     theta = einops.rearrange(locs, 'b d1 d2 -> b (d1 d2)')
-    i = 17
+    i = 6
     plt.plot(my_spline.t_values, exped1[:,i])
     plt.axvline(theta[i][0], c='r')
     plt.plot(my_spline.t_values, exped2[:,i])

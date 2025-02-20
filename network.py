@@ -580,12 +580,12 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 from jax import random
-import time
+# import time
 import jax  # https://github.com/google/jax
 import jax.numpy as jnp
-import optax  # https://github.com/deepmind/optax
-import torch  # https://pytorch.org
-import torchvision  # https://pytorch.org
+# import optax  # https://github.com/deepmind/optax
+# import torch  # https://pytorch.org
+# import torchvision  # https://pytorch.org
 import numpy as np
 import matplotlib.pyplot as plt
 from torch.utils.data import TensorDataset, DataLoader, random_split

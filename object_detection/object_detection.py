@@ -44,7 +44,7 @@ def generate(num_images):
     prior = CatalogPrior(max_objects = max_objects,
                         img_height = img_height,
                         img_width = img_width,
-                        min_flux = 0.1*background_intensity,
+                        min_flux = 0.07*background_intensity,
                         device=device)
 
     image_attributes = ImageAttributes(img_height = img_height,
@@ -77,7 +77,7 @@ def vmap_gradient_computation1(model, theta, y, my_spline, key):
     to_vmap = functools.partial(model.__call__, key=key)
     coeffs = jax.vmap(to_vmap)(y)
     # coeffs = jax.vmap(model)(y, False, key)
-    dividing_line = 160
+    dividing_line = 40
     chunk1 = coeffs[:, :dividing_line]
     chunk2 = coeffs[:, dividing_line:]
     # chunk2 = coeffs[:, dividing_line:2*dividing_line]
@@ -128,7 +128,7 @@ def main():
 
     min_val = 0.0
     max_val = 16.0
-    nknots = 160
+    nknots = 40
     degree = 3
     n_grid_points = 1600
 
@@ -197,7 +197,7 @@ def main():
     # Example
     to_vmap = functools.partial(model.__call__, key=key)
     coeffs = jax.vmap(to_vmap)(images)
-    dividing_line = 160
+    dividing_line = 40
     chunk1 = coeffs[:, :dividing_line]
     chunk2 = coeffs[:, dividing_line:2*dividing_line]
     # chunk3 = coeffs[:, 2*dividing_line:3*dividing_line]
@@ -211,7 +211,7 @@ def main():
     # exped3 = jnp.exp(spline_curve_vals3)
     # exped4 = jnp.exp(spline_curve_vals4)
     theta = einops.rearrange(locs, 'b d1 d2 -> b (d1 d2)')
-    i = 21
+    i = 12
     plt.plot(my_spline.t_values, exped1[:,i])
     plt.axvline(theta[i][0], c='r')
     plt.plot(my_spline.t_values, exped2[:,i])

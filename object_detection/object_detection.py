@@ -211,7 +211,7 @@ def main():
     # exped3 = jnp.exp(spline_curve_vals3)
     # exped4 = jnp.exp(spline_curve_vals4)
     theta = einops.rearrange(locs, 'b d1 d2 -> b (d1 d2)')
-    i = 6
+    i = 11
     plt.plot(my_spline.t_values, exped1[:,i])
     plt.axvline(theta[i][0], c='r')
     plt.plot(my_spline.t_values, exped2[:,i])

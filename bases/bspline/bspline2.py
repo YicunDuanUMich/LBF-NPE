@@ -29,8 +29,6 @@ import optax
 from network import DeepDenseResidualNN, DenseResidualNN, MLP
 
 
-
-
 def generate(batch_size, sigma=0.1, theta_min=0.0, theta_max=2*math.pi, device='cpu'):
     """
     Generates samples from the sine-based generative model.
@@ -55,6 +53,34 @@ def generate(batch_size, sigma=0.1, theta_min=0.0, theta_max=2*math.pi, device='
     y = torch.sin(2 * theta) + epsilon  # Shape: [batch_size]
 
     return jnp.array(theta).reshape(-1,1), jnp.array(y).reshape(-1,1)
+
+def exact_posterior(theta_grid, y, sigma=0.1):
+    """
+    The posterior is proportional to the likelihood.
+    """
+    likelihood = jnp.exp(-0.5 * (y - jnp.sin(2 * theta_grid))**2 / sigma**2)
+    posterior = likelihood / jnp.sum(likelihood, axis=0)
+    return posterior
+
+def plot_point(i, true_theta, true_y, my_spline, model, sigma=0.1):
+    theta_grid = my_spline.t_values
+    posterior = exact_posterior(theta_grid, true_y[i], sigma)
+    coeffs = jax.vmap(model)(true_y)
+    spline_curve_vals, _, _ = my_spline(coeffs.T)
+    exped = jnp.exp(spline_curve_vals)
+    # integrals = jax.numpy.trapezoid(exped, my_spline.t_values, axis=0)
+    # exped = exped / integrals
+    exped = exped/exped.sum(axis=0)
+    # i = 14
+    fig, ax = plt.subplots(1, 1, figsize=(10, 5))
+    ax.plot(theta_grid, exped[:,i], label="Approximation", c='g')
+    ax.plot(theta_grid, posterior, label="Exact", c='b')
+    ax.axvline(true_theta[i], c='r')
+    ax.legend()
+    plt.savefig("post_plot_{}.png".format(i))
+    # plt.plot(my_spline.t_values, exped[:,i])
+    # plt.axvline(theta[i], c='r')
+
 
 @eqx.filter_jit
 def one_hot_nearest_index(grid: jnp.ndarray, values: jnp.ndarray) -> jnp.ndarray:
@@ -119,7 +145,7 @@ def main():
     opt_state = optimizer.init(eqx.filter(model, eqx.is_inexact_array))
 
     losses = []
-    for i in range(10000):
+    for i in range(100000):
         theta, y = generate(32)
         model, opt_state, loss = make_step(
             model, theta, y, my_spline, optimizer, opt_state
@@ -129,13 +155,21 @@ def main():
         if i % 500 == 0:
             print(f"Step {i}, Loss: {loss}")
 
+    for j in range(10):
+        plot_point(j, theta, y, my_spline, model)
+        plt.show()
+
     # Example
-    coeffs = jax.vmap(model)(y)
-    spline_curve_vals, _, _ = my_spline(coeffs.T)
-    exped = jnp.exp(spline_curve_vals)
-    i = 14
-    plt.plot(my_spline.t_values, exped[:,i])
-    plt.axvline(theta[i], c='r')
+    # i = 10
+    # res = plot_point(i, theta, y, my_spline, model)
+
+
+    # coeffs = jax.vmap(model)(y)
+    # spline_curve_vals, _, _ = my_spline(coeffs.T)
+    # exped = jnp.exp(spline_curve_vals)
+    # i = 14
+    # plt.plot(my_spline.t_values, exped[:,i])
+    # plt.axvline(theta[i], c='r')
 
 
 if __name__ == "__main__":

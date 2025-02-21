@@ -152,12 +152,12 @@ def main():
 
     min_val = -1.0
     max_val = 1.0
-    nknots = 20
+    nknots = 40
     degree = 3
     n_grid_points = 200
 
     
-    layers = [2, 256, 256, 256, nknots]
+    layers = [2, 512, 512, 512, nknots]
     model_dim1 = MLP(layers, model1_key)
     model_dim2 = MLP(layers, model2_key)
 
@@ -185,46 +185,50 @@ def main():
         if i % 500 == 0:
             print(f"Step {i}, Loss: {loss1+loss2}")
 
-    # Example
-    coeffs1 = jax.vmap(model_dim1)(y)
-    spline_curve_vals1, _, _ = my_spline(coeffs1.T)
-    exped1 = jnp.exp(spline_curve_vals1)
-    i = 11
-    plt.plot(my_spline.t_values, exped1[:,i])
-    plt.axvline(theta[i][0], c='r')
+    for j in range(10):
+        plot_point(j, theta, y, my_spline, model_dim1, model_dim2)
+        plt.show()
+
+    # # Example
+    # coeffs1 = jax.vmap(model_dim1)(y)
+    # spline_curve_vals1, _, _ = my_spline(coeffs1.T)
+    # exped1 = jnp.exp(spline_curve_vals1)
+    # i = 11
+    # plt.plot(my_spline.t_values, exped1[:,i])
+    # plt.axvline(theta[i][0], c='r')
 
 
-    vals = torch.tensor(np.array(my_spline.t_values))
-    coeffs1 = jax.vmap(model_dim1)(y)
-    spline_curve_vals1, _, _ = my_spline(coeffs1.T)
-    exped1 = jnp.exp(spline_curve_vals1)
-    coeffs2 = jax.vmap(model_dim2)(y)
-    spline_curve_vals2, _, _ = my_spline(coeffs2.T)
-    exped2 = jnp.exp(spline_curve_vals2)
-    i = 9
-    e1 = exped1[:,i]
-    e2 = exped2[:,i]
+    # vals = torch.tensor(np.array(my_spline.t_values))
+    # coeffs1 = jax.vmap(model_dim1)(y)
+    # spline_curve_vals1, _, _ = my_spline(coeffs1.T)
+    # exped1 = jnp.exp(spline_curve_vals1)
+    # coeffs2 = jax.vmap(model_dim2)(y)
+    # spline_curve_vals2, _, _ = my_spline(coeffs2.T)
+    # exped2 = jnp.exp(spline_curve_vals2)
+    # i = 9
+    # e1 = exped1[:,i]
+    # e2 = exped2[:,i]
 
     
-    e1r = einops.repeat(e1, 'k1 -> (k1 k2)', k2=200)
-    e2r = einops.repeat(e2, 'k1 -> (k2 k1)', k2=200)
-    densities = jnp.multiply(e1r, e2r) # jnp.stack([e1r, e2r], axis=-1)
-    X, Y = torch.meshgrid(vals, vals)
-    Z = densities.reshape(X.shape)
-    fig, ax = plt.subplots(nrows=1, ncols=2, figsize=(20,10))
-    ax[0].pcolormesh(
-        X.cpu().numpy(), Y.cpu().numpy(), Z
-    )
+    # e1r = einops.repeat(e1, 'k1 -> (k1 k2)', k2=200)
+    # e2r = einops.repeat(e2, 'k1 -> (k2 k1)', k2=200)
+    # densities = jnp.multiply(e1r, e2r) # jnp.stack([e1r, e2r], axis=-1)
+    # X, Y = torch.meshgrid(vals, vals)
+    # Z = densities.reshape(X.shape)
+    # fig, ax = plt.subplots(nrows=1, ncols=2, figsize=(20,10))
+    # ax[0].pcolormesh(
+    #     X.cpu().numpy(), Y.cpu().numpy(), Z
+    # )
 
 
-    eval_pts = torch.cartesian_prod(vals, vals)
-    lps = log_post(torch.tensor(np.array(y[i])), eval_pts)
-    X, Y = torch.meshgrid(vals, vals)
-    Z = lps.view(X.shape)
-    ax[1].pcolormesh(
-        X.numpy(), Y.numpy(), Z.exp().numpy(), vmax=50.0
-    )
-    plt.show()
+    # eval_pts = torch.cartesian_prod(vals, vals)
+    # lps = log_post(torch.tensor(np.array(y[i])), eval_pts)
+    # X, Y = torch.meshgrid(vals, vals)
+    # Z = lps.view(X.shape)
+    # ax[1].pcolormesh(
+    #     X.numpy(), Y.numpy(), Z.exp().numpy(), vmax=50.0
+    # )
+    # plt.show()
     # fig, ax = plt.subplots()
     # vals = torch.tensor(np.array(my_spline.t_values))
     # eval_pts = torch.cartesian_prod(vals, vals)
@@ -254,6 +258,61 @@ def log_post(x, theta):
     return adjusted
 
 
+def plot_point(i, true_theta, true_x, my_spline, model_dim1, model_dim2):
+    vals = torch.tensor(np.array(my_spline.t_values))
+    coeffs1 = jax.vmap(model_dim1)(true_x)
+    spline_curve_vals1, _, _ = my_spline(coeffs1.T)
+    exped1 = jnp.exp(spline_curve_vals1)
+    coeffs2 = jax.vmap(model_dim2)(true_x)
+    spline_curve_vals2, _, _ = my_spline(coeffs2.T)
+    exped2 = jnp.exp(spline_curve_vals2)
+    
+    e1 = exped1[:,i]/exped1[:,i].sum()
+    e2 = exped2[:,i]/exped2[:,i].sum()
+    e1r = einops.repeat(e1, 'k1 -> (k1 k2)', k2=200)
+    e2r = einops.repeat(e2, 'k1 -> (k2 k1)', k2=200)
+    densities = jnp.multiply(e1r, e2r) # jnp.stack([e1r, e2r], axis=-1)
+    X, Y = torch.meshgrid(vals, vals)
+    Z = densities.reshape(X.shape)
+    Z = Z/Z.sum()
+    fig, ax = plt.subplots(nrows=2, ncols=4, figsize=(20,10))
+    ax[0,1].pcolormesh(
+        X.cpu().numpy(), Y.cpu().numpy(), Z
+    )
+    ax[0,0].plot(e2, my_spline.t_values, c='g')
+    ax[0,0].invert_xaxis()
+    ax[1,1].plot(my_spline.t_values, e1, c='g')
+    ax[1,1].invert_yaxis()
+    ax[0,0].axhline(true_theta[i][1], c='r')
+    ax[1,1].axvline(true_theta[i][0], c='r')
+    ax[0,1].axhline(true_theta[i][1], c='r')
+    ax[0,1].axvline(true_theta[i][0], c='r')
+    ax[1,0].remove()
+
+
+    eval_pts = torch.cartesian_prod(vals, vals)
+    lps = log_post(torch.tensor(np.array(true_x[i])), eval_pts)
+    X, Y = torch.meshgrid(vals, vals)
+    Z = lps.view(X.shape)
+    ax[0,2].pcolormesh(
+        X.numpy(), Y.numpy(), Z.exp().numpy(), vmax=50.0
+    )
+    dim1_values = Z.exp().sum(dim=0)/Z.exp().sum()
+    dim2_values = Z.exp().sum(dim=1)/Z.exp().sum()
+    ax[0,3].plot(dim1_values, my_spline.t_values, c='b')
+    # ax[0,3].invert_xaxis()
+    ax[1,2].plot(my_spline.t_values, dim2_values, c='b')
+    ax[1,2].invert_yaxis()
+    ax[0,3].axhline(true_theta[i][1], c='r')
+    ax[1,2].axvline(true_theta[i][0], c='r')
+    ax[0,2].axhline(true_theta[i][1], c='r')
+    ax[0,2].axvline(true_theta[i][0], c='r')
+
+
+    ax[1,3].remove()
+    plt.savefig("two_moons_plot_{}.png".format(i))
+    plt.show()
+    
 
 if __name__ == "__main__":
     main()

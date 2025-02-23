@@ -4,6 +4,7 @@ import math
 import jaxwt
 import torch
 import torch.distributions as D
+import einops
 
 
 def get_p(r, a):
@@ -52,6 +53,7 @@ def generate_data_favi(n_pts, return_theta=False, **kwargs):
     theta = theta.to(kwargs["device"])
     x = x.to(kwargs["device"])
     if return_theta:
+        x = einops.repeat(x, 'b d -> b 1 r d', r=2)
         return jnp.array(theta), jnp.array(x)
     else:
         return x
@@ -148,10 +150,12 @@ def one_hot_nearest_index(grid: jnp.ndarray, values: jnp.ndarray) -> jnp.ndarray
     return one_hot
 
 @eqx.filter_jit
-def vmap_gradient_computation(model, theta, y):
+def vmap_gradient_computation(model, theta, y, key):
     n_pts = 100
     dummy_grid = jnp.linspace(-1, 1, n_pts)
-    coeffs = jax.vmap(model)(y)
+    to_vmap = functools.partial(model.__call__, key=key)
+    coeffs = jax.vmap(to_vmap)(y)
+    # coeffs = jax.vmap(model)(y)
     split = chunk_array(coeffs)
     recon = jaxwt.waverec2(split, 'db1')
     exped = jnp.exp(recon)
@@ -167,15 +171,16 @@ def vmap_gradient_computation(model, theta, y):
 
 
 @eqx.filter_jit
-def make_step(model,theta, y, optimizer, opt_state):
+def make_step(model,theta, y, optimizer, opt_state, key):
     loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation)(
-        model, theta, y
+        model, theta, y, key
     )
     updates, opt_state = optimizer.update(
         grads, opt_state, eqx.filter(model, eqx.is_array)
     )
     model = eqx.apply_updates(model, updates)
-    return model, opt_state, loss_value
+    key = jr.split(key)[0]
+    return model, opt_state, loss_value, key
 
 
 # @hydra.main(version_base=None, config_path="conf", config_name="mnist")
@@ -187,12 +192,8 @@ def main():
     # os.environ["CUDA_VISIBLE_DEVICES"] = str("7")  # comment this out if on CPU
 
     key = jr.key(seed)
-    key, model1_key, model2_key = jax.random.split(key, 3)
+    key, model_key = jax.random.split(key, 2)
 
-    min_val = -1.0
-    max_val = 1.0
-    nknots = 100
-    
     data_shape = (1,2,2)
     is_biggan = False
     dim_mults = [1,1,1]
@@ -205,10 +206,12 @@ def main():
     attn_resolutions = [4,8,16]
     final_activation = None
 
-    model = UNet(data_shape, is_biggan, dim_mults, hidden_size, out_dim, heads, dim_head, dropout_rate, num_res_blocks, attn_resolutions,key=key)
-    theta, y = generate_data_favi(32, True)
-    test = jnp.stack([y[0],y[0]])
-    out = model(test.reshape(1,2,2), key=key)
+    model = UNet(data_shape, is_biggan, dim_mults, hidden_size, out_dim, heads, dim_head, dropout_rate, num_res_blocks, attn_resolutions,key=model_key)
+    # theta, y = generate_data_favi(32, True)
+    # test = y[0]
+    # out = model(test, key=key)
+
+    # return
 
     
     # layers = [2, 512, 512, 512, nknots]
@@ -219,12 +222,12 @@ def main():
     losses = []
     for i in range(100000):
         theta, y = generate_data_favi(32, True)
-        model, opt_state, loss,  = make_step(
-            model, theta, y, optimizer, opt_state,
+        model, opt_state, loss, key = make_step(
+            model, theta, y, optimizer, opt_state, key
         )
         losses.append(loss)
 
-        if i % 50 == 0:
+        if i % 1 == 0:
             print(f"Step {i}, Loss: {loss}")
 
     for j in range(10):
@@ -241,7 +244,7 @@ def main():
 
 
     split = chunk_array(coeffs)
-    recon = jaxwt.waverec(split, 'db1')
+    recon = jaxwt.waverec(split, 'haar')
     exped = jnp.exp(recon)
     i = 19
     plt.plot(jnp.linspace(-1, 1, n_pts), exped[i,:])
@@ -315,16 +318,18 @@ def plot_point(i, theta, y, model):
     vals = torch.tensor(np.array(dummy_grid))
     all_vals = torch.cartesian_prod(vals, vals)
     all_vals = jnp.array(all_vals.numpy())
-    coeffs = jax.vmap(model)(y)
+    to_vmap = functools.partial(model.__call__, key=key)
+    coeffs = jax.vmap(to_vmap)(y)
+    # coeffs = jax.vmap(model)(y)
     split = chunk_array(coeffs)
-    recon = jaxwt.waverec2(split, 'db1')
+    recon = jaxwt.waverec2(split, 'haar')
     exped = jnp.exp(recon)
 
     densities = exped[i]
     X, Y = torch.meshgrid(vals, vals)
     Z = densities.reshape(X.shape)
     Z = Z/Z.sum()
-    sigma = 1
+    sigma = 0.3
     smoothed_image = gaussian_filter(Z, sigma=sigma)
     fig, ax = plt.subplots(nrows=2, ncols=4, figsize=(20,10))
     ax[0,1].pcolormesh(
@@ -348,7 +353,7 @@ def plot_point(i, theta, y, model):
 
 
     eval_pts = torch.cartesian_prod(vals, vals)
-    lps = log_post(torch.tensor(np.array(y[i])), eval_pts)
+    lps = log_post(torch.tensor(np.array(y[i][0][0])), eval_pts)
     X, Y = torch.meshgrid(vals, vals)
     Z = lps.view(X.shape)
     ax[0,2].pcolormesh(

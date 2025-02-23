@@ -450,7 +450,7 @@ class UNet(eqx.Module):
 
 
         self.mlp = eqx.nn.MLP(
-            32 * 16 * 16,
+            32,
             out_dim,
             4 * hidden_size,
             3,
@@ -640,13 +640,16 @@ class UNet(eqx.Module):
         key, subkey = key_split_allowing_none(key)
         h = self.mid_block2(h, key=subkey)
 
-        for res_blocks in self.ups_res_blocks:
-            for res_block in res_blocks:
-                key, subkey = key_split_allowing_none(key)
-                if res_block.up:
-                    h = res_block(h, key=subkey)
-                else:
-                    h = res_block(jnp.concatenate((h, hs.pop()), axis=0), key=subkey)
+        # for res_blocks in self.ups_res_blocks:
+        #     for res_block in res_blocks:
+        #         key, subkey = key_split_allowing_none(key)
+        #         if res_block.up:
+        #             h = res_block(h, key=subkey)
+        #         else:
+        #             try:
+        #                 h = res_block(jnp.concatenate((h, hs.pop()), axis=0), key=subkey)
+        #             except:
+        #                 break
 
         flat = jnp.ravel(h)
         out = self.mlp(flat)

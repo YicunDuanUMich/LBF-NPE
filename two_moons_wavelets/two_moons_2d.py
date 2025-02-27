@@ -96,7 +96,7 @@ n_pts = 100
 key = jax.random.PRNGKey(0)
 eval_pts = jax.random.uniform(key, shape=(1, n_pts, n_pts))
 # eval_pts = jnp.array(eval_pts.numpy())
-dummy_coeffs = jaxwt.wavedec2(eval_pts, 'haar', level=2)
+dummy_coeffs = jaxwt.wavedec2(eval_pts, 'haar', level=1)
 back = jaxwt.waverec2(dummy_coeffs, 'haar')
 shapes = []
 for x in dummy_coeffs:
@@ -123,22 +123,22 @@ total = sum(prods)
 
 @eqx.filter_jit
 def chunk_array(arr):
-    split_up = jnp.split(arr, [625, 1250, 1875, 2500, 5000, 7500], axis=-1)
-    res = []
-    for i in range(7):
-        if i <= 3:
-            res.append(split_up[i].reshape(-1,25,25))
-        else:
-            res.append(split_up[i].reshape(-1,50,50))
-    to_return = [res[0], (res[1], res[2], res[3]), (res[4], res[5], res[6])]
-    return to_return
-
-    # split_up = jnp.split(arr, [100,200,300], axis=-1)
+    # split_up = jnp.split(arr, [625, 1250, 1875, 2500, 5000, 7500], axis=-1)
     # res = []
-    # for i in range(4):
-    #     res.append(split_up[i].reshape(-1,10,10))
-    # to_return = [res[0], (res[1], res[2], res[3])]
+    # for i in range(7):
+    #     if i <= 3:
+    #         res.append(split_up[i].reshape(-1,25,25))
+    #     else:
+    #         res.append(split_up[i].reshape(-1,50,50))
+    # to_return = [res[0], (res[1], res[2], res[3]), (res[4], res[5], res[6])]
     # return to_return
+
+    split_up = jnp.split(arr, [2500, 5000, 7500], axis=-1)
+    res = []
+    for i in range(4):
+        res.append(split_up[i].reshape(-1,50,50))
+    to_return = [res[0], (res[1], res[2], res[3])]
+    return to_return
     
 
 
@@ -157,7 +157,7 @@ def vmap_gradient_computation(model, theta, y, key):
     coeffs = jax.vmap(to_vmap)(y)
     # coeffs = jax.vmap(model)(y)
     split = chunk_array(coeffs)
-    recon = jaxwt.waverec2(split, 'db1')
+    recon = jaxwt.waverec2(split, 'haar')
     exped = jnp.exp(recon)
 
     integrated_temp = jnp.trapezoid(exped, dummy_grid, axis=-1)
@@ -187,7 +187,7 @@ def make_step(model,theta, y, optimizer, opt_state, key):
 def main():
     # with initialize(version_base=None, config_path="conf"):
     #     cfg = compose(config_name="mnist")
-    seed = 123
+    seed = 456
     device = 'cuda'
     # os.environ["CUDA_VISIBLE_DEVICES"] = str("7")  # comment this out if on CPU
 
@@ -231,24 +231,24 @@ def main():
             print(f"Step {i}, Loss: {loss}")
 
     for j in range(10):
-        plot_point(j, theta, y, model_dim1, model_dim2)
+        plot_point(j, theta, y, model)
         plt.show()
 
     # # Example
-    n_pts = 100
-    dummy_grid = jnp.linspace(-1, 1, n_pts)
-    coeffs = jax.vmap(model_dim1)(y)
+    # n_pts = 100
+    # dummy_grid = jnp.linspace(-1, 1, n_pts)
+    # coeffs = jax.vmap(model_dim1)(y)
     
 
 
 
 
-    split = chunk_array(coeffs)
-    recon = jaxwt.waverec(split, 'haar')
-    exped = jnp.exp(recon)
-    i = 19
-    plt.plot(jnp.linspace(-1, 1, n_pts), exped[i,:])
-    plt.axvline(theta[i][0], c='r')
+    # split = chunk_array(coeffs)
+    # recon = jaxwt.waverec(split, 'haar')
+    # exped = jnp.exp(recon)
+    # i = 19
+    # plt.plot(jnp.linspace(-1, 1, n_pts), exped[i,:])
+    # plt.axvline(theta[i][0], c='r')
 
 
     # vals = torch.tensor(np.array(my_spline.t_values))
@@ -365,17 +365,17 @@ def plot_point(i, theta, y, model):
     # ax[0,3].invert_xaxis()
     ax[1,2].plot(dummy_grid, dim2_values, c='b')
     ax[1,2].invert_yaxis()
-    ax[0,3].axhline(true_theta[i][1], c='r')
-    ax[1,2].axvline(true_theta[i][0], c='r')
-    ax[0,2].axhline(true_theta[i][1], c='r')
-    ax[0,2].axvline(true_theta[i][0], c='r')
+    # ax[0,3].axhline(true_theta[i][1], c='r')
+    # ax[1,2].axvline(true_theta[i][0], c='r')
+    # ax[0,2].axhline(true_theta[i][1], c='r')
+    # ax[0,2].axvline(true_theta[i][0], c='r')
 
 
     ax[1,3].remove()
     plt.savefig("two_moons_plot_{}.png".format(i))
     plt.show()
 
-
+from scipy.ndimage import zoom
 def plot_point_dense(i, theta, y, model):
     n_pts = 20
     dummy_grid = jnp.linspace(-1, 1, n_pts)
@@ -426,10 +426,10 @@ def plot_point_dense(i, theta, y, model):
     # ax[0,3].invert_xaxis()
     ax[1,2].plot(dummy_grid, dim2_values, c='b')
     ax[1,2].invert_yaxis()
-    ax[0,3].axhline(true_theta[i][1], c='r')
-    ax[1,2].axvline(true_theta[i][0], c='r')
-    ax[0,2].axhline(true_theta[i][1], c='r')
-    ax[0,2].axvline(true_theta[i][0], c='r')
+    # ax[0,3].axhline(true_theta[i][1], c='r')
+    # ax[1,2].axvline(true_theta[i][0], c='r')
+    # ax[0,2].axhline(true_theta[i][1], c='r')
+    # ax[0,2].axvline(true_theta[i][0], c='r')
 
 
     ax[1,3].remove()

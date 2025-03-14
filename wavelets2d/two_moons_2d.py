@@ -179,7 +179,7 @@ def main():
     is_biggan = False
     dim_mults = [1,1,1]
     hidden_size = 32
-    out_dim = 10000
+    out_dim = 400
     heads = 4
     dim_head = 64
     dropout_rate = 0.3
@@ -188,7 +188,7 @@ def main():
     final_activation = None
 
     # model = UNet(data_shape, is_biggan, dim_mults, hidden_size, out_dim, heads, dim_head, dropout_rate, num_res_blocks, attn_resolutions,key=model_key)
-    model = MLP([4, 512, 512, 400], key=model_key)
+    model = MLP([4, 512, 512, out_dim], key=model_key)
     # theta, y = generate_data_favi(32, True)
     # test = y[0]
     # out = model(test, key=key)
@@ -213,7 +213,7 @@ def main():
             print(f"Step {i}, Loss: {loss}")
 
     for j in range(10):
-        plot_point(j, theta, y, model)
+        plot_point_smooth(j, theta, y, model)
         plt.show()
 
     # # Example
@@ -295,7 +295,7 @@ def log_post(x, theta):
 from scipy.ndimage import gaussian_filter
 
 def plot_point(i, theta, y, model):
-    n_pts = 20
+    n_pts = 100
     dummy_grid = jnp.linspace(-1, 1, n_pts)
     vals = torch.tensor(np.array(dummy_grid))
     all_vals = torch.cartesian_prod(vals, vals)
@@ -359,7 +359,7 @@ def plot_point(i, theta, y, model):
     plt.show()
 
 from scipy.ndimage import zoom
-def plot_point_dense(i, theta, y, model):
+def plot_point_smooth(i, theta, y, model):
     n_pts = 20
     dummy_grid = jnp.linspace(-1, 1, n_pts)
     vals = torch.tensor(np.array(dummy_grid))
@@ -379,6 +379,9 @@ def plot_point_dense(i, theta, y, model):
     Z = np.array(Z)
 
     Z_fine = zoom(Z, (5, 5), order=3)
+    # Z_fine = Z
+    # sigma = 1
+    # smoothed_image = gaussian_filter(Z_fine, sigma=sigma)
     fig, ax = plt.subplots(nrows=2, ncols=4, figsize=(20,10))
     ax[0,1].pcolormesh(
         Xfine.cpu().numpy(), Yfine.cpu().numpy(), Z_fine
@@ -416,7 +419,7 @@ def plot_point_dense(i, theta, y, model):
 
 
     ax[1,3].remove()
-    plt.savefig("two_moons_plot_{}.png".format(i))
+    plt.savefig("two_moons2d_dense_plot_{}.png".format(i))
     plt.show()
     
     

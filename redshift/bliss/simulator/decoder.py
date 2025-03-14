@@ -2,12 +2,11 @@ import galsim
 import numpy as np
 import torch
 from astropy.wcs import WCS
-from einops import rearrange
-from torch import nn
-
 from bliss.align import align
 from bliss.catalog import SourceType, TileCatalog
 from bliss.surveys.survey import Survey
+from einops import rearrange
+from torch import nn
 
 
 class Decoder(nn.Module):
@@ -73,14 +72,22 @@ class Decoder(nn.Module):
         if disk_flux > 0:
             b_d = source_params["galaxy_a_d"] * source_params["galaxy_disk_q"]
             disk_hlr_arcsecs = np.sqrt(source_params["galaxy_a_d"] * b_d)
-            disk = galsim.Exponential(flux=disk_flux, half_light_radius=disk_hlr_arcsecs)
-            sheared_disk = disk.shear(q=source_params["galaxy_disk_q"].item(), beta=beta)
+            disk = galsim.Exponential(
+                flux=disk_flux, half_light_radius=disk_hlr_arcsecs
+            )
+            sheared_disk = disk.shear(
+                q=source_params["galaxy_disk_q"].item(), beta=beta
+            )
             components.append(sheared_disk)
         if bulge_flux > 0:
             b_b = source_params["galaxy_a_b"] * source_params["galaxy_bulge_q"]
             bulge_hlr_arcsecs = np.sqrt(source_params["galaxy_a_b"] * b_b)
-            bulge = galsim.DeVaucouleurs(flux=bulge_flux, half_light_radius=bulge_hlr_arcsecs)
-            sheared_bulge = bulge.shear(q=source_params["galaxy_bulge_q"].item(), beta=beta)
+            bulge = galsim.DeVaucouleurs(
+                flux=bulge_flux, half_light_radius=bulge_hlr_arcsecs
+            )
+            sheared_bulge = bulge.shear(
+                q=source_params["galaxy_bulge_q"].item(), beta=beta
+            )
             components.append(sheared_bulge)
         return galsim.Add(components)
 
@@ -181,7 +188,9 @@ class Decoder(nn.Module):
             pixel_shifts, wcs_list = self.pixel_shifts()
 
         for band, _band_letter in enumerate(self.survey.BANDS):
-            band_img = galsim.Image(array=image[band], scale=self.survey.psf.pixel_scale)
+            band_img = galsim.Image(
+                array=image[band], scale=self.survey.psf.pixel_scale
+            )
 
             for s in range(n_sources):
                 source_params = full_cat.one_source(0, s)
@@ -198,7 +207,9 @@ class Decoder(nn.Module):
                 origin = int_pixel_shift - (good_size // 2) + 1
                 top_right = origin + good_size
 
-                bounds = galsim.BoundsI(origin[0], top_right[0], origin[1], top_right[1])
+                bounds = galsim.BoundsI(
+                    origin[0], top_right[0], origin[1], top_right[1]
+                )
                 bounds = bounds & band_img.bounds
 
                 offset = plocs10 - np.array([slen_w / 2, slen_h / 2])

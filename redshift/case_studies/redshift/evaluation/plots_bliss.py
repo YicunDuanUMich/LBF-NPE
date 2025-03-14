@@ -14,8 +14,12 @@ def main(cfg: DictConfig):
     epoch = 5
     # Load metric results
     bliss_output_path = output_dir / "cts_mode_metrics_{}.pkl".format(epoch)
-    bliss_discrete_output_path = output_dir / "discrete_mode_metrics_{}.pkl".format(epoch)
-    bliss_discrete_grid_output_path = output_dir / "discrete_grid_metrics_{}.pkl".format(epoch)
+    bliss_discrete_output_path = output_dir / "discrete_mode_metrics_{}.pkl".format(
+        epoch
+    )
+    bliss_discrete_grid_output_path = (
+        output_dir / "discrete_grid_metrics_{}.pkl".format(epoch)
+    )
 
     with open(bliss_discrete_output_path, "rb") as inputp:
         bliss_mode_out_dict = pickle.load(inputp)
@@ -36,16 +40,31 @@ def main(cfg: DictConfig):
     for i, metric in enumerate(metrics):
         save_name = output_dir / f"{metric}_{epoch}.pdf"
 
-        mag_ranges = ["<23.9", "23.9-24.1", "24.1-24.5", "24.5-24.9", "24.9-25.6", ">25.6"]
+        mag_ranges = [
+            "<23.9",
+            "23.9-24.1",
+            "24.1-24.5",
+            "24.5-24.9",
+            "24.9-25.6",
+            ">25.6",
+        ]
         bliss_values = [bliss_out_dict[f"redshifts/{metric}_bin_{i}"] for i in range(6)]
-        bliss_discrete = [bliss_mode_out_dict[f"redshifts/{metric}_bin_{i}"] for i in range(6)]
+        bliss_discrete = [
+            bliss_mode_out_dict[f"redshifts/{metric}_bin_{i}"] for i in range(6)
+        ]
         bliss_discrete_grid = [
             bliss_discrete_out_dict[f"redshifts/{metric}_bin_{i}"] for i in range(6)
         ]
 
         plt.figure(figsize=(6, 6))
         plt.plot(mag_ranges, bliss_values, label="BLISS+Normal", marker="o", c="blue")
-        plt.plot(mag_ranges, bliss_discrete, label="BLISS+Discrete Bin", marker="o", c="green")
+        plt.plot(
+            mag_ranges,
+            bliss_discrete,
+            label="BLISS+Discrete Bin",
+            marker="o",
+            c="green",
+        )
         plt.plot(
             mag_ranges,
             bliss_discrete_grid,

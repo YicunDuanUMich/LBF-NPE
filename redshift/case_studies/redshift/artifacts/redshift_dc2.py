@@ -5,7 +5,6 @@ import pathlib
 from pathlib import Path
 
 import torch
-
 from bliss.surveys.dc2 import DC2DataModule, map_nested_dicts, split_list, unpack_dict
 
 
@@ -45,16 +44,21 @@ class RedshiftDC2DataModule(DC2DataModule):
         # record which tracts and patches
         tracts = [str(file_name).split("/")[-3] for file_name in self._image_files[0]]
         patches = [
-            str(file_name).rsplit("-", maxsplit=1)[-1][:3] for file_name in self._image_files[0]
+            str(file_name).rsplit("-", maxsplit=1)[-1][:3]
+            for file_name in self._image_files[0]
         ]  # TODO: check
-        self._tract_patches = [x[0] + "_" + x[1] for x in zip(tracts, patches)]  # TODO: hack
+        self._tract_patches = [
+            x[0] + "_" + x[1] for x in zip(tracts, patches)
+        ]  # TODO: hack
 
         return n_image
 
     def prepare_data(self):  # noqa: WPS324
         if self.cached_data_path.exists():
             logger = logging.getLogger("DC2DataModule")
-            warning_msg = "WARNING: cached data already exists at [%s], we directly use it\n"
+            warning_msg = (
+                "WARNING: cached data already exists at [%s], we directly use it\n"
+            )
             logger.warning(warning_msg, str(self.cached_data_path))
             return None
 
@@ -68,7 +72,9 @@ class RedshiftDC2DataModule(DC2DataModule):
 
         # Train
         if self.prepare_data_processes_num > 1:
-            with multiprocessing.Pool(processes=self.prepare_data_processes_num) as process_pool:
+            with multiprocessing.Pool(
+                processes=self.prepare_data_processes_num
+            ) as process_pool:
                 process_pool.map(
                     self.generate_cached_data,
                     zip(list(range(n_image)), self._tract_patches),
@@ -122,9 +128,7 @@ class RedshiftDC2DataModule(DC2DataModule):
                 tmp_data_cached.append(split_clone)
             assert data_count < 1e5 and image_index < 1e5, "too many cached data files"
             assert len(tmp_data_cached) < 1e5, "too many cached data in one file"
-            cached_data_file_name = (
-                f"cached_data_{patch_name}_{data_count:04d}_size_{len(tmp_data_cached):04d}.pt"
-            )
+            cached_data_file_name = f"cached_data_{patch_name}_{data_count:04d}_size_{len(tmp_data_cached):04d}.pt"
             cached_data_file_path = self.cached_data_path / cached_data_file_name
             with open(cached_data_file_path, "wb") as cached_data_file:
                 torch.save(tmp_data_cached, cached_data_file)

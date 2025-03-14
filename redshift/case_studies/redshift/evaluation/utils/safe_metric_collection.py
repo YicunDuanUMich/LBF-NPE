@@ -12,7 +12,9 @@ class SafeMetricCollection(MetricCollection):
         postfix: str | None = None,
         compute_groups: bool | List[List[str]] = False,
     ) -> None:
-        assert not compute_groups, "using compute_groups will lead to unexpected behavior"
+        assert (
+            not compute_groups
+        ), "using compute_groups will lead to unexpected behavior"
         super().__init__(
             metrics,
             *additional_metrics,

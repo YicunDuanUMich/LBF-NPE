@@ -2,13 +2,14 @@
 import GCRCatalogs
 import pandas as pd
 import torch
-
 from bliss.catalog import FullCatalog, SourceType
 
 
 def get_lsst_catalog_tensors_dict(lsst_root_dir: str):
     GCRCatalogs.set_root_dir(lsst_root_dir)
-    lsst_catalog_gcr = GCRCatalogs.load_catalog("desc_dc2_run2.2i_dr6_object_with_truth_match")
+    lsst_catalog_gcr = GCRCatalogs.load_catalog(
+        "desc_dc2_run2.2i_dr6_object_with_truth_match"
+    )
     lsst_catalog_sub = lsst_catalog_gcr.get_quantities(
         [
             "id_truth",
@@ -39,7 +40,9 @@ def get_lsst_catalog_tensors_dict(lsst_root_dir: str):
         lsst_catalog_df["cModelFlux_y"],
         lsst_catalog_df["cModelFlux_z"],
     ]
-    lsst_flux_tensors_lst = [torch.tensor(flux.values).view(-1, 1) for flux in lsst_flux_lst]
+    lsst_flux_tensors_lst = [
+        torch.tensor(flux.values).view(-1, 1) for flux in lsst_flux_lst
+    ]
     return {
         "truth_type": torch.tensor(lsst_catalog_df["truth_type"].values).view(-1, 1),
         "flux": torch.cat(lsst_flux_tensors_lst, dim=1),
@@ -81,7 +84,9 @@ def get_lsst_params(
     return lsst_plocs, lsst_source_type, lsst_flux
 
 
-def get_lsst_full_cat(lsst_root_dir: str, cur_image_wcs, image_lim, r_band_min_flux, device):
+def get_lsst_full_cat(
+    lsst_root_dir: str, cur_image_wcs, image_lim, r_band_min_flux, device
+):
     lsst_catalog_tensors_dict = get_lsst_catalog_tensors_dict(lsst_root_dir)
     lsst_plocs, lsst_source_type, lsst_flux = get_lsst_params(
         lsst_catalog_tensors_dict, cur_image_wcs, image_lim

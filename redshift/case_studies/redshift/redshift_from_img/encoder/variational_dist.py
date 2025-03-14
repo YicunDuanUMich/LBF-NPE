@@ -1,9 +1,8 @@
 import torch
-from einops import rearrange
-from torch.distributions import Categorical, Distribution
-
 from bliss.catalog import BaseTileCatalog
 from bliss.encoder.variational_dist import VariationalDist, VariationalFactor
+from einops import rearrange
+from torch.distributions import Categorical, Distribution
 
 
 class DiscretizedFactor1D(VariationalFactor):
@@ -16,13 +15,18 @@ class DiscretizedFactor1D(VariationalFactor):
         return Discretized1D(params, self.low, self.high, self.n_params)
 
     def discrete_sample(
-        self, params, use_mode=False, risk_type="redshift_outlier_fraction_catastrophic_bin"
+        self,
+        params,
+        use_mode=False,
+        risk_type="redshift_outlier_fraction_catastrophic_bin",
     ):
         qk = self.get_dist(params)
         sample_cat = qk.get_lowest_risk_bin(risk_type=risk_type)
         if self.sample_rearrange is not None:
             sample_cat = rearrange(sample_cat, self.sample_rearrange)
-            assert sample_cat.isfinite().all(), f"sample_cat has invalid values: {sample_cat}"
+            assert (
+                sample_cat.isfinite().all()
+            ), f"sample_cat has invalid values: {sample_cat}"
         return sample_cat
 
 
@@ -53,7 +57,9 @@ class Discretized1D(Distribution):
     @property
     def mode(self):
         locbins = self.base_dist.probs.argmax(dim=-1)
-        return (locbins.float() + 0.5) / self.num_bins * (self.high - self.low) + self.low
+        return (locbins.float() + 0.5) / self.num_bins * (
+            self.high - self.low
+        ) + self.low
 
     def compute_catastrophic_risk(self, z_pred, bin_centers, bin_probs):
         """Compute the catastrophic risk for a predicted redshift (z_pred)."""
@@ -134,7 +140,9 @@ class Discretized1D(Distribution):
 
         return risk
 
-    def get_lowest_risk_bin(self, risk_type="redshift_outlier_fraction_catastrophic_bin"):
+    def get_lowest_risk_bin(
+        self, risk_type="redshift_outlier_fraction_catastrophic_bin"
+    ):
         """Find the bin that minimizes the risk of producing a catastrophic outlier."""
         bin_centers = torch.linspace(
             self.low, self.high, self.num_bins, device=self.base_dist.logits.device
@@ -148,10 +156,14 @@ class Discretized1D(Distribution):
 
         # Grid search
         for z_pred in bin_centers:
-            if risk_type == "redshift_outlier_fraction_catastrophic_bin":  # noqa: WPS223
+            if (
+                risk_type == "redshift_outlier_fraction_catastrophic_bin"
+            ):  # noqa: WPS223
                 risk = self.compute_catastrophic_risk(z_pred, bin_centers, bin_probs)
             elif risk_type == "redshift_outlier_fraction_bin":
-                risk = self.compute_outlier_fraction_risk(z_pred, bin_centers, bin_probs)
+                risk = self.compute_outlier_fraction_risk(
+                    z_pred, bin_centers, bin_probs
+                )
             elif risk_type == "redshift_nmad_bin":
                 risk = self.compute_nmad_risk(z_pred, bin_centers, bin_probs)
             elif risk_type == "redshift_mean_square_error_bin":
@@ -176,7 +188,10 @@ class Discretized1D(Distribution):
 class RedshiftVariationalDist(VariationalDist):
     def discrete_sample(self, x_cat, use_mode=False, risk_type=None):
         fp_pairs = self._factor_param_pairs(x_cat)
-        d = {qk.name: qk.discrete_sample(params, use_mode, risk_type) for qk, params in fp_pairs}
+        d = {
+            qk.name: qk.discrete_sample(params, use_mode, risk_type)
+            for qk, params in fp_pairs
+        }
         return BaseTileCatalog(d)
 
     def sample(self, x_cat, use_mode=True):

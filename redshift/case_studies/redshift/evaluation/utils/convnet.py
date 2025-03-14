@@ -9,10 +9,18 @@ from torch import nn
 
 class ConvBlock(nn.Module):
     def __init__(
-        self, in_channels, out_channels, kernel_size=3, stride=1, padding=1, use_group_norm=False
+        self,
+        in_channels,
+        out_channels,
+        kernel_size=3,
+        stride=1,
+        padding=1,
+        use_group_norm=False,
     ):
         super().__init__()
-        self.conv = nn.Conv2d(in_channels, out_channels, kernel_size, stride, padding, bias=False)
+        self.conv = nn.Conv2d(
+            in_channels, out_channels, kernel_size, stride, padding, bias=False
+        )
         self.norm = (
             nn.BatchNorm2d(out_channels, eps=0.001, momentum=0.03)
             if not use_group_norm
@@ -28,7 +36,9 @@ class Bottleneck(nn.Module):
     def __init__(self, c1, c2, shortcut=True, e=0.5, use_group_norm=False):
         super().__init__()
         ch = int(c2 * e)
-        self.cv1 = ConvBlock(c1, ch, kernel_size=1, padding=0, use_group_norm=use_group_norm)
+        self.cv1 = ConvBlock(
+            c1, ch, kernel_size=1, padding=0, use_group_norm=use_group_norm
+        )
         self.cv2 = ConvBlock(
             ch, c2, kernel_size=3, padding=1, stride=1, use_group_norm=use_group_norm
         )
@@ -43,11 +53,20 @@ class C3(nn.Module):
     def __init__(self, c1, c2, n=1, shortcut=True, e=0.5, use_group_norm=False):
         super().__init__()
         ch = int(c2 * e)
-        self.cv1 = ConvBlock(c1, ch, kernel_size=1, padding=0, use_group_norm=use_group_norm)
-        self.cv2 = ConvBlock(c1, ch, kernel_size=1, padding=0, use_group_norm=use_group_norm)
-        self.cv3 = ConvBlock(2 * ch, c2, kernel_size=1, padding=0, use_group_norm=use_group_norm)
+        self.cv1 = ConvBlock(
+            c1, ch, kernel_size=1, padding=0, use_group_norm=use_group_norm
+        )
+        self.cv2 = ConvBlock(
+            c1, ch, kernel_size=1, padding=0, use_group_norm=use_group_norm
+        )
+        self.cv3 = ConvBlock(
+            2 * ch, c2, kernel_size=1, padding=0, use_group_norm=use_group_norm
+        )
         self.m = nn.Sequential(
-            *(Bottleneck(ch, ch, shortcut, e=1.0, use_group_norm=use_group_norm) for _ in range(n)),
+            *(
+                Bottleneck(ch, ch, shortcut, e=1.0, use_group_norm=use_group_norm)
+                for _ in range(n)
+            ),
         )
 
     def forward(self, x):
@@ -66,8 +85,12 @@ class FeaturesNet(nn.Module):
             nn.SiLU(),
         )
         self.backbone = nn.Sequential(
-            ConvBlock(nch_hidden + nch_hidden_for_asinh_params, 64, kernel_size=5, padding=2),
-            nn.Sequential(*[ConvBlock(64, 64, kernel_size=5, padding=2) for _ in range(4)]),
+            ConvBlock(
+                nch_hidden + nch_hidden_for_asinh_params, 64, kernel_size=5, padding=2
+            ),
+            nn.Sequential(
+                *[ConvBlock(64, 64, kernel_size=5, padding=2) for _ in range(4)]
+            ),
             ConvBlock(64, 128, stride=2),
             nn.Sequential(*[ConvBlock(128, 128) for _ in range(5)]),
             ConvBlock(128, num_features, stride=(2 if double_downsample else 1)),  # 4
@@ -78,7 +101,9 @@ class FeaturesNet(nn.Module):
             C3(1, nch_hidden_for_asinh_params, n=4, use_group_norm=True),
             nn.Upsample(scale_factor=2, mode="nearest"),
             ConvBlock(
-                nch_hidden_for_asinh_params, nch_hidden_for_asinh_params, use_group_norm=True
+                nch_hidden_for_asinh_params,
+                nch_hidden_for_asinh_params,
+                use_group_norm=True,
             ),
             nn.Upsample(scale_factor=5, mode="nearest"),
             ConvBlock(

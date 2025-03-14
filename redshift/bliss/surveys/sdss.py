@@ -10,15 +10,16 @@ from astropy.io import fits
 from astropy.table import Table
 from astropy.utils.data import download_file
 from astropy.wcs import WCS, FITSFixedWarning
-from einops import rearrange
-from scipy.interpolate import RegularGridInterpolator
-
 from bliss.catalog import FullCatalog, SourceType
 from bliss.simulator.psf import ImagePSF, PSFConfig
 from bliss.surveys.download_utils import download_file_to_dst
 from bliss.surveys.survey import Survey
+from einops import rearrange
+from scipy.interpolate import RegularGridInterpolator
 
-SDSSFields = List[TypedDict("SDSSField", {"run": int, "camcol": int, "fields": List[int]})]
+SDSSFields = List[
+    TypedDict("SDSSField", {"run": int, "camcol": int, "fields": List[int]})
+]
 
 
 class SloanDigitalSkySurvey(Survey):
@@ -29,7 +30,9 @@ class SloanDigitalSkySurvey(Survey):
         """Get center (RA, DEC) for a given run, camcol, field."""
         extents = SDSSDownloader.field_extents()
         row = extents[
-            (extents["run"] == run) & (extents["camcol"] == camcol) & (extents["field"] == field)
+            (extents["run"] == run)
+            & (extents["camcol"] == camcol)
+            & (extents["field"] == field)
         ][0]
         ra_center = row["ramin"] + (row["ramax"] - row["ramin"]) / 2
         dec_center = row["decmin"] + (row["decmax"] - row["decmin"]) / 2
@@ -70,9 +73,13 @@ class SloanDigitalSkySurvey(Survey):
         self.items = [None for _ in range(num_frames)]
         self.rcfgcs = []
 
-        self.downloader = SDSSDownloader(self.image_ids(), download_dir=str(self.sdss_path))
+        self.downloader = SDSSDownloader(
+            self.image_ids(), download_dir=str(self.sdss_path)
+        )
 
-        self.psf = SDSS_PSF(dir_path, self.image_ids(), range(len(self.BANDS)), psf_config)
+        self.psf = SDSS_PSF(
+            dir_path, self.image_ids(), range(len(self.BANDS)), psf_config
+        )
 
         self.crop_to_bands = crop_to_bands
         self.crop_to_hw = crop_to_hw
@@ -81,7 +88,11 @@ class SloanDigitalSkySurvey(Survey):
         self.downloader.download_pfs()
 
         for rcf_conf in self.sdss_fields:
-            run, camcol, fields = rcf_conf["run"], rcf_conf["camcol"], rcf_conf["fields"]
+            run, camcol, fields = (
+                rcf_conf["run"],
+                rcf_conf["camcol"],
+                rcf_conf["fields"],
+            )
 
             pf_file = f"photoField-{run:06d}-{camcol:d}.fits"
             pf_path = self.sdss_path / str(run) / str(camcol) / pf_file
@@ -140,7 +151,11 @@ class SloanDigitalSkySurvey(Survey):
 
         for k in frame_list[0]:
             band_data = [frame[k] for frame in frame_list]
-            item[k] = np.stack(band_data) if isinstance(band_data[0], np.ndarray) else band_data
+            item[k] = (
+                np.stack(band_data)
+                if isinstance(band_data[0], np.ndarray)
+                else band_data
+            )
 
         # a hack to deal with underestimated backgrounds
         item["background"] += self.background_offset
@@ -171,7 +186,11 @@ class SloanDigitalSkySurvey(Survey):
         """
         rcfs = []
         for rcf_conf in self.sdss_fields:
-            run, camcol, fields = rcf_conf["run"], rcf_conf["camcol"], rcf_conf["fields"]
+            run, camcol, fields = (
+                rcf_conf["run"],
+                rcf_conf["camcol"],
+                rcf_conf["fields"],
+            )
             for field in fields:
                 rcfs.append((run, camcol, field))
         return rcfs
@@ -369,7 +388,9 @@ class PhotoFullCatalog(FullCatalog):
 
         # Combine light source parameters to one tensor
         star_fluxes = column_to_tensor(table, "psfflux") * star_bools.reshape(-1, 1)
-        galaxy_fluxes = column_to_tensor(table, "cmodelflux") * galaxy_bools.reshape(-1, 1)
+        galaxy_fluxes = column_to_tensor(table, "cmodelflux") * galaxy_bools.reshape(
+            -1, 1
+        )
         fluxes = star_fluxes + galaxy_fluxes
 
         # true light source mask
@@ -408,7 +429,12 @@ class PhotoFullCatalog(FullCatalog):
         ra = self["ra"].squeeze()
         dec = self["dec"].squeeze()
 
-        keep = (ra > ra_lim[0]) & (ra < ra_lim[1]) & (dec >= dec_lim[0]) & (dec <= dec_lim[1])
+        keep = (
+            (ra > ra_lim[0])
+            & (ra < ra_lim[1])
+            & (dec >= dec_lim[0])
+            & (dec <= dec_lim[1])
+        )
         plocs = self["plocs"][:, keep]
         n_sources = torch.tensor([plocs.size()[1]])
 
@@ -504,7 +530,9 @@ class SDSS_PSF(ImagePSF):  # noqa: N801
 def nelec_to_nmgy_for_catalog(est_cat, nelec_per_nmgy_per_band):
     fluxes_suffix = "_fluxes"
     # reshape nelec_per_nmgy_per_band to (1, 1, 1, 1, {n_bands}) to broadcast
-    nelec_per_nmgy_per_band = torch.tensor(nelec_per_nmgy_per_band, device=est_cat.device)
+    nelec_per_nmgy_per_band = torch.tensor(
+        nelec_per_nmgy_per_band, device=est_cat.device
+    )
     nelec_per_nmgy_per_band = nelec_per_nmgy_per_band.view(1, 1, 1, 1, -1)
     for key in est_cat.keys():
         if key.endswith(fluxes_suffix):

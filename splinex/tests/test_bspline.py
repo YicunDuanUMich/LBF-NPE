@@ -19,7 +19,7 @@ def test_bspline(dim):
     # scipy
     knots = compute_knots(n_pts, degree)
     ctrls = clamp_ctrls(points)
-    times = jnp.linspace(0., 1., sim_steps, True)
+    times = jnp.linspace(0.0, 1.0, sim_steps, True)
     bspl = ScipyBSpline(knots, ctrls, degree)
     scipy_curve = bspl(times)
     scipy_derivative = bspl.derivative()(times)
@@ -47,14 +47,20 @@ def test_bspline_batched(dim):
     # scipy
     knots = compute_knots(n_pts, degree)
     ctrls = clamp_ctrls(points)
-    times = jnp.linspace(0., 1., sim_steps, True)
+    times = jnp.linspace(0.0, 1.0, sim_steps, True)
     bspl = ScipyBSpline(knots, ctrls, degree)
     scipy_curve = bspl(times)
-    scipy_curve = scipy_curve.reshape(sim_steps, points.shape[0], points.shape[-1]).transpose(1, 0, 2)
+    scipy_curve = scipy_curve.reshape(
+        sim_steps, points.shape[0], points.shape[-1]
+    ).transpose(1, 0, 2)
     scipy_derivative = bspl.derivative()(times)
-    scipy_derivative = scipy_derivative.reshape(sim_steps, points.shape[0], points.shape[-1]).transpose(1, 0, 2)
+    scipy_derivative = scipy_derivative.reshape(
+        sim_steps, points.shape[0], points.shape[-1]
+    ).transpose(1, 0, 2)
     scipy_dderivative = bspl.derivative(nu=2)(times)
-    scipy_dderivative = scipy_dderivative.reshape(sim_steps, points.shape[0], points.shape[-1]).transpose(1, 0, 2)
+    scipy_dderivative = scipy_dderivative.reshape(
+        sim_steps, points.shape[0], points.shape[-1]
+    ).transpose(1, 0, 2)
 
     # splinex
     splinex_bspl = BSpline(n_pts, sim_steps)

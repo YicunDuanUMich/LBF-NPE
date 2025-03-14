@@ -2,11 +2,10 @@ from abc import ABC, abstractmethod
 from typing import List
 
 import torch
+from bliss.catalog import FullCatalog, convert_flux_to_magnitude
 from einops import rearrange
 from scipy.optimize import linear_sum_assignment
 from torchmetrics import Metric
-
-from bliss.catalog import FullCatalog, convert_flux_to_magnitude
 
 
 class CatalogMatcher:
@@ -36,7 +35,9 @@ class CatalogMatcher:
             true_locs = true_cat["plocs"][i, :n_true]
             est_locs = est_cat["plocs"][i, :n_est]
 
-            locs_diff = rearrange(true_locs, "i j -> i 1 j") - rearrange(est_locs, "i j -> 1 i j")
+            locs_diff = rearrange(true_locs, "i j -> i 1 j") - rearrange(
+                est_locs, "i j -> 1 i j"
+            )
             locs_dist = locs_diff.norm(dim=2)
 
             # Penalize all pairs which are greater than slack apart to favor valid matches
@@ -145,7 +146,9 @@ class FluxBinMetric(GeneralBinMetric):
         report_bin_unit: str,
         exclude_last_bin: bool,
     ):
-        super().__init__(bin_cutoffs=base_flux_bin_cutoffs, exclude_last_bin=exclude_last_bin)
+        super().__init__(
+            bin_cutoffs=base_flux_bin_cutoffs, exclude_last_bin=exclude_last_bin
+        )
 
         self.base_flux_bin_cutoffs = self.bin_cutoffs
         self.mag_zero_point = mag_zero_point
@@ -169,7 +172,9 @@ class FluxBinMetric(GeneralBinMetric):
             case "flux":
                 pass
             case "mag":
-                report_bins = convert_flux_to_magnitude(report_bins, zero_point=self.mag_zero_point)
+                report_bins = convert_flux_to_magnitude(
+                    report_bins, zero_point=self.mag_zero_point
+                )
                 report_bins = torch.flip(report_bins, dims=(-1,))
             case _:
                 raise NotImplementedError()
@@ -185,7 +190,9 @@ class FluxBinMetricWithFilter(FluxBinMetric):
         exclude_last_bin: bool,
         filter_list: List[CatFilter],
     ):
-        super().__init__(base_flux_bin_cutoffs, mag_zero_point, report_bin_unit, exclude_last_bin)
+        super().__init__(
+            base_flux_bin_cutoffs, mag_zero_point, report_bin_unit, exclude_last_bin
+        )
 
         self.filter_list = filter_list
         assert self.filter_list, "filter_list can't be empty"
@@ -199,8 +206,8 @@ class FluxBinMetricWithFilter(FluxBinMetric):
                     true_cat, est_cat
                 )
             else:
-                cur_true_filter_bools, cur_est_filter_bools = cur_filter.get_cur_filter_bools(
-                    true_cat, est_cat
+                cur_true_filter_bools, cur_est_filter_bools = (
+                    cur_filter.get_cur_filter_bools(true_cat, est_cat)
                 )
                 true_filter_bools &= cur_true_filter_bools
                 est_filter_bools &= cur_est_filter_bools
@@ -270,9 +277,9 @@ class DetectionPerformance(FluxBinMetricWithFilter):
             tcat_matches, ecat_matches = matching[i]
             error_msg = "tcat_matches and ecat_matches should be of the same size"
             assert len(tcat_matches) == len(ecat_matches), error_msg
-            tcat_matches, ecat_matches = tcat_matches.to(device=self.device), ecat_matches.to(
+            tcat_matches, ecat_matches = tcat_matches.to(
                 device=self.device
-            )
+            ), ecat_matches.to(device=self.device)
             n_true = true_cat["n_sources"][i].sum().item()
             n_est = est_cat["n_sources"][i].sum().item()
 
@@ -305,7 +312,10 @@ class DetectionPerformance(FluxBinMetricWithFilter):
         precision_per_bin = (n_est_matches / n_est_sources).nan_to_num(0)
         recall_per_bin = (n_true_matches / n_true_sources).nan_to_num(0)
         f1_per_bin = (
-            2 * precision_per_bin * recall_per_bin / (precision_per_bin + recall_per_bin)
+            2
+            * precision_per_bin
+            * recall_per_bin
+            / (precision_per_bin + recall_per_bin)
         ).nan_to_num(0)
 
         precision = (n_est_matches.sum() / n_est_sources.sum()).nan_to_num(0)
@@ -321,7 +331,8 @@ class DetectionPerformance(FluxBinMetricWithFilter):
             for i, bin_recall in enumerate(recall_per_bin)
         }
         f1_bin_results = {
-            f"detection_f1{self.postfix_str}_bin_{i}": bin_f1 for i, bin_f1 in enumerate(f1_per_bin)
+            f"detection_f1{self.postfix_str}_bin_{i}": bin_f1
+            for i, bin_f1 in enumerate(f1_per_bin)
         }
 
         return {
@@ -402,9 +413,9 @@ class SourceTypeAccuracy(FluxBinMetricWithFilter):
             ), "tcat_matches and ecat_matches should be of the same size"
             if tcat_matches.shape[0] == 0 or ecat_matches.shape[0] == 0:
                 continue
-            tcat_matches, ecat_matches = tcat_matches.to(device=self.device), ecat_matches.to(
+            tcat_matches, ecat_matches = tcat_matches.to(
                 device=self.device
-            )
+            ), ecat_matches.to(device=self.device)
             tcat_matches_filter = true_filter_bools[i][tcat_matches]
             tcat_matches = tcat_matches[tcat_matches_filter]
             ecat_matches = ecat_matches[tcat_matches_filter]
@@ -436,10 +447,14 @@ class SourceTypeAccuracy(FluxBinMetricWithFilter):
         acc = ((gal_tp.sum() + star_tp.sum()) / n_matches.sum()).nan_to_num(0)
         acc_per_bin = ((gal_tp + star_tp) / n_matches).nan_to_num(0)
 
-        star_acc = (star_tp.sum() / (n_matches.sum() - gal_tp.sum() - star_fp.sum())).nan_to_num(0)
+        star_acc = (
+            star_tp.sum() / (n_matches.sum() - gal_tp.sum() - star_fp.sum())
+        ).nan_to_num(0)
         star_acc_per_bin = (star_tp / (n_matches - gal_tp - star_fp)).nan_to_num(0)
 
-        gal_acc = (gal_tp.sum() / (n_matches.sum() - star_tp.sum() - gal_fp.sum())).nan_to_num(0)
+        gal_acc = (
+            gal_tp.sum() / (n_matches.sum() - star_tp.sum() - gal_fp.sum())
+        ).nan_to_num(0)
         gal_acc_per_bin = (gal_tp / (n_matches - star_tp - gal_fp)).nan_to_num(0)
 
         acc_per_bin_results = {
@@ -509,7 +524,9 @@ class FluxError(FluxBinMetric):
         report_bin_unit: str = "mag",
         exclude_last_bin: bool = False,
     ):
-        super().__init__(base_flux_bin_cutoffs, mag_zero_point, report_bin_unit, exclude_last_bin)
+        super().__init__(
+            base_flux_bin_cutoffs, mag_zero_point, report_bin_unit, exclude_last_bin
+        )
         self.survey_bands = survey_bands  # list of band names (e.g. "r")
         self.ref_band = ref_band
 
@@ -537,15 +554,21 @@ class FluxError(FluxBinMetric):
             abs_pct_err = pct_err.abs()
             for band in range(len(self.survey_bands)):  # noqa: WPS518
                 tmp = torch.zeros((self.n_bins,), dtype=torch.float, device=self.device)
-                tmp = tmp.scatter_add(0, bins.reshape(-1), abs_err[..., band].reshape(-1))
+                tmp = tmp.scatter_add(
+                    0, bins.reshape(-1), abs_err[..., band].reshape(-1)
+                )
                 self.flux_abs_err[band] += tmp
 
                 tmp = torch.zeros((self.n_bins,), dtype=torch.float, device=self.device)
-                tmp = tmp.scatter_add(0, bins.reshape(-1), pct_err[..., band].reshape(-1))
+                tmp = tmp.scatter_add(
+                    0, bins.reshape(-1), pct_err[..., band].reshape(-1)
+                )
                 self.flux_pct_err[band] += tmp
 
                 tmp = torch.zeros((self.n_bins,), dtype=torch.float, device=self.device)
-                tmp = tmp.scatter_add(0, bins.reshape(-1), abs_pct_err[..., band].reshape(-1))
+                tmp = tmp.scatter_add(
+                    0, bins.reshape(-1), abs_pct_err[..., band].reshape(-1)
+                )
                 self.flux_abs_pct_err[band] += tmp.abs()
             self.n_matches += bins.bincount(minlength=self.n_bins)
 
@@ -595,7 +618,9 @@ class GalaxyShapeError(FluxBinMetric):
         report_bin_unit="mag",
         exclude_last_bin=False,
     ):
-        super().__init__(base_flux_bin_cutoffs, mag_zero_point, report_bin_unit, exclude_last_bin)
+        super().__init__(
+            base_flux_bin_cutoffs, mag_zero_point, report_bin_unit, exclude_last_bin
+        )
 
         self.ref_band = ref_band
 
@@ -650,7 +675,9 @@ class GalaxyShapeError(FluxBinMetric):
             est_disk_hlr = torch.sqrt(est_a_d * est_b_d)
 
             true_a_b = true_gal_params[:, self.galaxy_param_to_idx["galaxy_a_b"]]
-            true_bulge_q = true_gal_params[:, self.galaxy_param_to_idx["galaxy_bulge_q"]]
+            true_bulge_q = true_gal_params[
+                :, self.galaxy_param_to_idx["galaxy_bulge_q"]
+            ]
             true_b_b = true_a_b * true_bulge_q
             true_bulge_hlr = torch.sqrt(true_a_b * true_b_b)
 

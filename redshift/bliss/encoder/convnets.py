@@ -1,7 +1,6 @@
 import torch
-from torch import nn
-
 from bliss.encoder.convnet_layers import C3, ConvBlock
+from torch import nn
 
 
 class FeaturesNet(nn.Module):

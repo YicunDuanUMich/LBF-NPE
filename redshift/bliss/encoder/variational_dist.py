@@ -2,6 +2,7 @@ import logging
 from abc import ABC, abstractmethod
 
 import torch
+from bliss.catalog import BaseTileCatalog, TileCatalog
 from einops import rearrange
 from torch.distributions import (
     AffineTransform,
@@ -13,8 +14,6 @@ from torch.distributions import (
     SigmoidTransform,
     TransformedDistribution,
 )
-
-from bliss.catalog import BaseTileCatalog, TileCatalog
 
 
 class VariationalDist(torch.nn.Module):
@@ -102,7 +101,9 @@ class VariationalFactor:
     # to be compatible with the old yaml files
     def _get_nll_gating_instance(self, nll_gating: str):
         logger = logging.getLogger("VariationalFactor")
-        warning_msg = "WARNING: please don't use str as nll_gating; it will be deprecated"
+        warning_msg = (
+            "WARNING: please don't use str as nll_gating; it will be deprecated"
+        )
         logger.warning(warning_msg)
         if nll_gating == "n_sources":
             return SourcesGating()
@@ -117,7 +118,9 @@ class VariationalFactor:
         sample_cat = qk.mode if use_mode else qk.sample()
         if self.sample_rearrange is not None:
             sample_cat = rearrange(sample_cat, self.sample_rearrange)
-            assert sample_cat.isfinite().all(), f"sample_cat has invalid values: {sample_cat}"
+            assert (
+                sample_cat.isfinite().all()
+            ), f"sample_cat has invalid values: {sample_cat}"
         return sample_cat
 
     def compute_nll(self, params, true_tile_cat):
@@ -185,8 +188,12 @@ class TDBNFactor(VariationalFactor):
     def get_dist(self, params):
         mu = params[:, :, :, :2].sigmoid()
         sigma = params[:, :, :, 2:].clamp(self.low_clamp, self.high_clamp).exp().sqrt()
-        assert not mu.isnan().any() and not mu.isinf().any(), "mu contains invalid values"
-        assert not sigma.isnan().any() and not sigma.isinf().any(), "sigma contains invalid values"
+        assert (
+            not mu.isnan().any() and not mu.isinf().any()
+        ), "mu contains invalid values"
+        assert (
+            not sigma.isnan().any() and not sigma.isinf().any()
+        ), "sigma contains invalid values"
         return TruncatedDiagonalMVN(mu, sigma)
 
 
@@ -277,7 +284,9 @@ class TruncatedDiagonalMVN(Distribution):
         self.base_dist = Independent(multiple_normals, 1)  # now last dim is event dim
 
         # we'll need these calculations later for log_prob
-        prob_in_unit_box_hw = multiple_normals.cdf(self.b) - multiple_normals.cdf(self.a)
+        prob_in_unit_box_hw = multiple_normals.cdf(self.b) - multiple_normals.cdf(
+            self.a
+        )
         self.log_event_prob_in_unit_box = prob_in_unit_box_hw.log()
         self.log_prob_in_unit_box = self.log_event_prob_in_unit_box.sum(dim=-1)
 
@@ -301,7 +310,9 @@ class TruncatedDiagonalMVN(Distribution):
         # if Fi is the cdf of the relavant gaussian, then
         # Gi(u) = Fi(u*(F(b) - F(a)) + F(a)) is the cdf of the truncated gaussian
         uniform01_samples = torch.rand(shape, device=self.base_dist.mean.device)
-        uniform_fafb = uniform01_samples * (self.upper_cdf - self.lower_cdf) + self.lower_cdf
+        uniform_fafb = (
+            uniform01_samples * (self.upper_cdf - self.lower_cdf) + self.lower_cdf
+        )
         trunc_normal_samples = self.base_dist.base_dist.icdf(uniform_fafb)
 
         # if u_transformed is within machine precision of 0 or 1
@@ -327,7 +338,10 @@ class TruncatedDiagonalMVN(Distribution):
     @property
     def mean(self):
         mu = self.base_dist.mean
-        offset = self.base_dist.log_prob(self.a).exp() - self.base_dist.log_prob(self.b).exp()
+        offset = (
+            self.base_dist.log_prob(self.a).exp()
+            - self.base_dist.log_prob(self.b).exp()
+        )
         offset /= self.log_prob_in_unit_box.exp()
         return mu + (offset.unsqueeze(-1) * self.base_dist.stddev)
 
@@ -336,7 +350,9 @@ class TruncatedDiagonalMVN(Distribution):
         # See https://arxiv.org/pdf/1206.5387.pdf for the formula for the variance of a truncated
         # multivariate normal. The covariance terms simplify since our dimensions are independent,
         # but it's still tricky to compute.
-        raise NotImplementedError("Standard deviation for truncated normal is not implemented yet")
+        raise NotImplementedError(
+            "Standard deviation for truncated normal is not implemented yet"
+        )
 
     @property
     def mode(self):
@@ -362,13 +378,17 @@ class TruncatedDiagonalMVN(Distribution):
     def cdf(self, value):
         cdf_at_val = self.base_dist.base_dist.cdf(value)
         cdf_at_lb = self.lower_cdf
-        log_cdf = (cdf_at_val - cdf_at_lb + 1e-9).log().sum(dim=-1) - self.log_prob_in_unit_box
+        log_cdf = (cdf_at_val - cdf_at_lb + 1e-9).log().sum(
+            dim=-1
+        ) - self.log_prob_in_unit_box
         return log_cdf.exp()
 
     def event_cdf(self, value):
         cdf_at_val = self.base_dist.base_dist.cdf(value)
         cdf_at_lb = self.lower_cdf
-        log_cdf = (cdf_at_val - cdf_at_lb + 1e-9).log() - self.log_event_prob_in_unit_box
+        log_cdf = (
+            cdf_at_val - cdf_at_lb + 1e-9
+        ).log() - self.log_event_prob_in_unit_box
         return log_cdf.exp()
 
     def event_icdf(self, value):
@@ -391,7 +411,10 @@ class RescaledLogitNormal(Distribution):
         self.sigma = sigma
 
         base_dist = Normal(mu, sigma)
-        transforms = [SigmoidTransform(), AffineTransform(loc=self.low, scale=self.high)]
+        transforms = [
+            SigmoidTransform(),
+            AffineTransform(loc=self.low, scale=self.high),
+        ]
         self.iid_dist = TransformedDistribution(base_dist, transforms)
 
     def sample(self):

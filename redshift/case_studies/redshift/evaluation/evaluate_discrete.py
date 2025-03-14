@@ -51,9 +51,13 @@ def main(cfg: DictConfig):
         bliss_mode_out_dict = bliss_encoder.mode_metrics.compute()
         bliss_discrete_out_dict = bliss_encoder.discrete_metrics.compute()
 
-        with open(bliss_discrete_output_path, "wb") as outp:  # Overwrites any existing file.
+        with open(
+            bliss_discrete_output_path, "wb"
+        ) as outp:  # Overwrites any existing file.
             pickle.dump(bliss_mode_out_dict, outp, pickle.HIGHEST_PROTOCOL)
-        with open(bliss_discrete_grid_output_path, "wb") as outp:  # Overwrites any existing file.
+        with open(
+            bliss_discrete_grid_output_path, "wb"
+        ) as outp:  # Overwrites any existing file.
             pickle.dump(bliss_discrete_out_dict, outp, pickle.HIGHEST_PROTOCOL)
 
 

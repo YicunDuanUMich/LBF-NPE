@@ -9,18 +9,17 @@ import torch
 from astropy.io import fits
 from astropy.table import Table
 from astropy.wcs import WCS, FITSFixedWarning
+from bliss.catalog import FullCatalog, SourceType
+from bliss.simulator.psf import ImagePSF, PSFConfig
+from bliss.surveys.download_utils import download_file_to_dst
+from bliss.surveys.sdss import column_to_tensor
+from bliss.surveys.survey import Survey, SurveyDownloader
 from galsim import des as galsim_des
 from numpy.core import defchararray
 from omegaconf import DictConfig
 from pyvo.dal import sia
 from scipy.interpolate import RectBivariateSpline
 from scipy.ndimage import zoom
-
-from bliss.catalog import FullCatalog, SourceType
-from bliss.simulator.psf import ImagePSF, PSFConfig
-from bliss.surveys.download_utils import download_file_to_dst
-from bliss.surveys.sdss import column_to_tensor
-from bliss.surveys.survey import Survey, SurveyDownloader
 
 SkyCoord = TypedDict(
     "SkyCoord",
@@ -97,7 +96,10 @@ class DarkEnergySurvey(Survey):
         self.psf = DES_PSF(dir_path, self.image_ids(), self.bands, psf_config)
 
         if self.load_image_data:
-            self._predict_batch = {"images": self[0]["image"], "background": self[0]["background"]}
+            self._predict_batch = {
+                "images": self[0]["image"],
+                "background": self[0]["background"],
+            }
 
     def prepare_data(self):
         self.downloader.download_images()
@@ -160,8 +162,12 @@ class DarkEnergySurvey(Survey):
     def read_image_for_band(self, des_image_id, band):
         brickname = des_image_id["decals_brickname"]
         ccdname = des_image_id["ccdname"]
-        image_basename = DESDownloader.image_basename_from_filename(des_image_id[band], band)
-        img_fits_filename = self.des_path / brickname[:3] / brickname / f"{image_basename}.fits"
+        image_basename = DESDownloader.image_basename_from_filename(
+            des_image_id[band], band
+        )
+        img_fits_filename = (
+            self.des_path / brickname[:3] / brickname / f"{image_basename}.fits"
+        )
         hr = fits.getheader(img_fits_filename, 0)
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", category=FITSFixedWarning)
@@ -170,7 +176,9 @@ class DarkEnergySurvey(Survey):
 
         flux_calibration = self.GAIN * hr["EXPTIME"]
         background_nelec = (
-            self.splinesky_level_for_band(brickname, ccdname, des_image_id[band], image_shape)
+            self.splinesky_level_for_band(
+                brickname, ccdname, des_image_id[band], image_shape
+            )
             * flux_calibration
         )
         d = {
@@ -194,7 +202,10 @@ class DarkEnergySurvey(Survey):
     def splinesky_level_for_band(self, brickname, ccdname, image_filename, image_shape):
         save_filename = DESDownloader.save_filename_from_image_filename(image_filename)
         background_fits_filename = (
-            self.des_path / brickname[:3] / brickname / f"{save_filename}-splinesky.fits"
+            self.des_path
+            / brickname[:3]
+            / brickname
+            / f"{save_filename}-splinesky.fits"
         )
         background_fits = fits.open(background_fits_filename)
 
@@ -221,12 +232,12 @@ class DarkEnergySurvey(Survey):
         splinesky_y = RectBivariateSpline(ygrid, xgrid, gridvals, kx=order, ky=order)
 
         # Evaluate the sky model at the given pixel coordinates
-        background_values_grid_x = splinesky_x(y.flatten(), x.flatten(), grid=False).reshape(
-            gridh, gridw
-        )
-        background_values_grid_y = splinesky_y(y.flatten(), x.flatten(), grid=False).reshape(
-            gridh, gridw
-        )
+        background_values_grid_x = splinesky_x(
+            y.flatten(), x.flatten(), grid=False
+        ).reshape(gridh, gridw)
+        background_values_grid_y = splinesky_y(
+            y.flatten(), x.flatten(), grid=False
+        ).reshape(gridh, gridw)
 
         # Upscale the background values from the smaller grid to the original image size using
         # bi-`order` interpolation
@@ -304,13 +315,20 @@ class DESDownloader(SurveyDownloader):
             brickname = image_id["decals_brickname"]
             for bl in DES.BANDS:
                 if image_id[bl]:
-                    image_basename = DESDownloader.image_basename_from_filename(image_id[bl], bl)
-                    self.download_image(brickname, image_id["sky_coord"], image_basename)
+                    image_basename = DESDownloader.image_basename_from_filename(
+                        image_id[bl], bl
+                    )
+                    self.download_image(
+                        brickname, image_id["sky_coord"], image_basename
+                    )
 
     def download_image(self, brickname, sky_coord, image_basename):
         """Download image for specified band, for this brick/ccd."""
         image_table = self.svc.search((sky_coord["ra"], sky_coord["dec"])).to_table()
-        sel = defchararray.find(image_table["access_url"].astype(str), image_basename) != -1
+        sel = (
+            defchararray.find(image_table["access_url"].astype(str), image_basename)
+            != -1
+        )
         image_dst_filename = (
             self.download_dir / brickname[:3] / brickname / f"{image_basename}.fits"
         )
@@ -341,7 +359,10 @@ class DESDownloader(SurveyDownloader):
         """Download psfex file for specified band, for this brick/ccd."""
         save_filename = self.save_filename_from_image_filename(image_filename_no_ext)
         psfex_filename = (
-            self.download_dir / brickname[:3] / brickname / f"{save_filename}-psfex.fits"
+            self.download_dir
+            / brickname[:3]
+            / brickname
+            / f"{save_filename}-psfex.fits"
         )
         try:
             download_file_to_dst(
@@ -369,7 +390,10 @@ class DESDownloader(SurveyDownloader):
         """Download sky params for specified band, for this brick/ccd."""
         save_filename = self.save_filename_from_image_filename(image_filename_no_ext)
         background_filename = (
-            self.download_dir / brickname[:3] / brickname / f"{save_filename}-splinesky.fits"
+            self.download_dir
+            / brickname[:3]
+            / brickname
+            / f"{save_filename}-splinesky.fits"
         )
         try:
             download_file_to_dst(
@@ -441,16 +465,23 @@ class DES_PSF(ImagePSF):  # noqa: N801
         brickname = des_image_id["decals_brickname"]
         ccdname = des_image_id["ccdname"]
 
-        save_filename = DESDownloader.save_filename_from_image_filename(des_image_id[bl])
+        save_filename = DESDownloader.save_filename_from_image_filename(
+            des_image_id[bl]
+        )
         psfex_fits_filename = (
-            Path(self.survey_data_dir) / brickname[:3] / brickname / f"{save_filename}-psfex.fits"
+            Path(self.survey_data_dir)
+            / brickname[:3]
+            / brickname
+            / f"{save_filename}-psfex.fits"
         )
         psfex_fits = fits.open(psfex_fits_filename)
         psfex_table_hdu = psfex_fits[1]
 
         # Get `row` corresponding to DECam image (i.e., CCD)
         rows = np.where(psfex_table_hdu.data["ccdname"] == ccdname)[0]
-        assert len(rows) == 1, f"Found {len(rows)} rows for ccdname {ccdname}; expected 1."
+        assert (
+            len(rows) == 1
+        ), f"Found {len(rows)} rows for ccdname {ccdname}; expected 1."
         psfex_table_hdu.data = psfex_table_hdu.data[rows[0] : rows[0] + 1]
         return psfex_table_hdu
 
@@ -485,9 +516,13 @@ class DES_PSF(ImagePSF):  # noqa: N801
         for b, bl in enumerate(DES.BANDS):
             if des_image_id[bl]:
                 psfex_table_hdu = self._psfex_hdu_for_band_image(des_image_id, bl)
-                fmt_psfex_table_hdu = self._format_psfex_table_hdu_for_galsim(psfex_table_hdu)
+                fmt_psfex_table_hdu = self._format_psfex_table_hdu_for_galsim(
+                    psfex_table_hdu
+                )
 
-                image_basename = DESDownloader.image_basename_from_filename(des_image_id[bl], bl)
+                image_basename = DESDownloader.image_basename_from_filename(
+                    des_image_id[bl], bl
+                )
                 image_filename = (
                     Path(self.survey_data_dir)
                     / brickname[:3]

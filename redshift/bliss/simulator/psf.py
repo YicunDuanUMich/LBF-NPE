@@ -45,7 +45,11 @@ class ImagePSF:
 
         # check format
         n_bands, psf_slen, _ = psf.shape
-        assert n_bands == len(self.bands) and (psf_slen % 2) == 1 and psf_slen == psf.shape[2]
+        assert (
+            n_bands == len(self.bands)
+            and (psf_slen % 2) == 1
+            and psf_slen == psf.shape[2]
+        )
 
         # convert to image
         images = []

@@ -1,7 +1,6 @@
 import random
 
 import torch
-
 from bliss.catalog import TileCatalog
 
 
@@ -15,7 +14,9 @@ class RotateFlipTransform(torch.nn.Module):
             rotate_id = random.randint(0, 4)
         datum_out["images"] = datum["images"].rot90(rotate_id, [1, 2])
         d = datum["tile_catalog"]
-        datum_out["tile_catalog"] = {k: v.rot90(rotate_id, [0, 1]) for k, v in d.items()}
+        datum_out["tile_catalog"] = {
+            k: v.rot90(rotate_id, [0, 1]) for k, v in d.items()
+        }
 
         # apply flip
         if do_flip is None:

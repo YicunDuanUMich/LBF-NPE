@@ -10,7 +10,9 @@ class ConvBlock(nn.Module):
         super().__init__()
         assert kernel_size % 2 == 1, "kernel size must be odd"
         padding = (kernel_size - 1) // 2
-        self.conv = nn.Conv2d(in_channels, out_channels, kernel_size, stride, padding, bias=False)
+        self.conv = nn.Conv2d(
+            in_channels, out_channels, kernel_size, stride, padding, bias=False
+        )
         # seems to work about as well as BatchNorm2d
         n_groups = out_channels // 8
         use_gn = gn and n_groups >= 16

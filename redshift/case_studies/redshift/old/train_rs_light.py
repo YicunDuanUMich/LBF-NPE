@@ -9,20 +9,23 @@ import numpy as np
 import pandas as pd
 import pytorch_lightning as pl
 import torch
+from case_studies.redshift.old.network_rs import PhotoZFromMag
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import TensorBoardLogger
 from torch.utils.data import DataLoader, TensorDataset
-
-from case_studies.redshift.old.network_rs import PhotoZFromMag
 
 
 @click.command()
 @click.option("--train_path", help="Train path", required=True, type=str)
 @click.option("--val_path", help="Test path", required=True, type=str)
-@click.option("--outdir", help="Output directory", metavar="[PATH|URL]", required=True, type=str)
+@click.option(
+    "--outdir", help="Output directory", metavar="[PATH|URL]", required=True, type=str
+)
 # Optinal features
 @click.option("--epoch", help="Num of epoch to train", default=5000, type=int)
-@click.option("--resume", help="Resume from given network", metavar="[PATH|URL]", type=str)
+@click.option(
+    "--resume", help="Resume from given network", metavar="[PATH|URL]", type=str
+)
 @click.option("--nick", help="Nickname for remember", type=str)
 def main(epoch, train_path, val_path, nick, resume, outdir):  # noqa: WPS216
     ###### Prepare Training set  # noqa: E266
@@ -70,9 +73,11 @@ def main(epoch, train_path, val_path, nick, resume, outdir):  # noqa: WPS216
         "n_epochs": epoch,
         "outdir": outdir,
         "snap": 1,  # how many epoches to save one model once
-        "loss_fcn": torch.nn.MSELoss()
-        if dataset_options["num_bins"] == 1
-        else torch.nn.CrossEntropyLoss(),  # loss func
+        "loss_fcn": (
+            torch.nn.MSELoss()
+            if dataset_options["num_bins"] == 1
+            else torch.nn.CrossEntropyLoss()
+        ),  # loss func
         "dropout_rate": 0.5,
         "learning_rate": 1e-3,
         "group_size": dataset_options["group_size"],
@@ -97,7 +102,9 @@ def main(epoch, train_path, val_path, nick, resume, outdir):  # noqa: WPS216
     os.makedirs(outdir, exist_ok=True)
     prev_run_dirs = []
     if os.path.isdir(outdir):
-        prev_run_dirs = [x for x in os.listdir(outdir) if os.path.isdir(os.path.join(outdir, x))]
+        prev_run_dirs = [
+            x for x in os.listdir(outdir) if os.path.isdir(os.path.join(outdir, x))
+        ]
     prev_run_ids = [re.match(r"^\d+", x) for x in prev_run_dirs]
     prev_run_ids = [int(x.group()) for x in prev_run_ids if x is not None]
     cur_run_id = max(prev_run_ids, default=-1) + 1
@@ -131,7 +138,9 @@ def main(epoch, train_path, val_path, nick, resume, outdir):  # noqa: WPS216
         log_every_n_steps=network_options["log_every_n_steps"],
         val_check_interval=network_options["val_check_interval"],
     )
-    trainer.fit(model=reg, train_dataloaders=dataloader_train, val_dataloaders=dataloader_val)
+    trainer.fit(
+        model=reg, train_dataloaders=dataloader_train, val_dataloaders=dataloader_val
+    )
     print("finish training!")  # noqa: WPS421
 
 

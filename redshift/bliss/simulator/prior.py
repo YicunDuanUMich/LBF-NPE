@@ -5,11 +5,10 @@ from typing import Tuple
 import numpy as np
 import pytorch_lightning as pl
 import torch
+from bliss.catalog import TileCatalog
 from scipy.stats import truncpareto
 from torch import Tensor
 from torch.distributions import Gamma, Poisson, Uniform
-
-from bliss.catalog import TileCatalog
 
 
 class CatalogPrior(pl.LightningModule):
@@ -117,11 +116,23 @@ class CatalogPrior(pl.LightningModule):
         return n_sources.long()
 
     def _sample_locs(self):
-        latent_dims = (self.batch_size, self.n_tiles_h, self.n_tiles_w, self.max_sources, 2)
+        latent_dims = (
+            self.batch_size,
+            self.n_tiles_h,
+            self.n_tiles_w,
+            self.max_sources,
+            2,
+        )
         return Uniform(0, 1).sample(latent_dims)
 
     def _sample_source_type(self):
-        latent_dims = (self.batch_size, self.n_tiles_h, self.n_tiles_w, self.max_sources, 1)
+        latent_dims = (
+            self.batch_size,
+            self.n_tiles_h,
+            self.n_tiles_w,
+            self.max_sources,
+            1,
+        )
         uniform_aux_var = torch.rand(*latent_dims)
         return uniform_aux_var < self.prob_galaxy
 
@@ -138,7 +149,13 @@ class CatalogPrior(pl.LightningModule):
 
     def _sample_fluxes(self, gmm, flux_params):
         flux_prop = self._sample_flux_ratios(gmm)
-        latent_dims = (self.batch_size, self.n_tiles_h, self.n_tiles_w, self.max_sources, 1)
+        latent_dims = (
+            self.batch_size,
+            self.n_tiles_h,
+            self.n_tiles_w,
+            self.max_sources,
+            1,
+        )
         ref_band_flux = self._draw_truncated_pareto(flux_params, latent_dims)
         total_flux = ref_band_flux * flux_prop
 
@@ -175,7 +192,12 @@ class CatalogPrior(pl.LightningModule):
             gals_fluxes (Tensor): (b x th x tw x ms x nbands) Tensor containing all gal fluxes
                 ratios for current batch
         """
-        sample_dims = (self.batch_size, self.n_tiles_h, self.n_tiles_w, self.max_sources)
+        sample_dims = (
+            self.batch_size,
+            self.n_tiles_h,
+            self.n_tiles_w,
+            self.max_sources,
+        )
         flux_logdiff, _ = gmm.sample(np.prod(sample_dims))
 
         # A log difference of +/- 2.76 correpsonds to a 3 magnitude difference (e.g. 18 vs 21),
@@ -207,7 +229,13 @@ class CatalogPrior(pl.LightningModule):
                 - bulge_q: minor-to-major axis ratio of the bulge
                 - a_b: semi-major axis of bulge
         """
-        latent_dims = (self.batch_size, self.n_tiles_h, self.n_tiles_w, self.max_sources, 1)
+        latent_dims = (
+            self.batch_size,
+            self.n_tiles_h,
+            self.n_tiles_w,
+            self.max_sources,
+            1,
+        )
 
         disk_frac = Uniform(0, 1).sample(latent_dims)
         beta_radians = Uniform(0, np.pi).sample(latent_dims)

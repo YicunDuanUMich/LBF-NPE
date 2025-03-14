@@ -1,12 +1,13 @@
 import torch
-
 from bliss.encoder.metrics import CatFilter
 
 
 def _plocs_are_out_boundary(plocs: torch.Tensor, tile_slen: int, boundary_width: float):
     plocs_in_tile = plocs % tile_slen
     return torch.all(
-        (plocs_in_tile >= boundary_width) & (plocs_in_tile <= (tile_slen - boundary_width)), dim=-1
+        (plocs_in_tile >= boundary_width)
+        & (plocs_in_tile <= (tile_slen - boundary_width)),
+        dim=-1,
     )
 
 

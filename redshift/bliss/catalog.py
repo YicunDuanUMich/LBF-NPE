@@ -90,14 +90,19 @@ class BaseTileCatalog(UserDict):
         box_end_tensor = (box_origin + box_len).view(1, 1, 2).to(device=self.device)
 
         plocs_mask = torch.all(
-            (self["plocs"] < box_end_tensor) & (self["plocs"] > box_origin_tensor), dim=2
+            (self["plocs"] < box_end_tensor) & (self["plocs"] > box_origin_tensor),
+            dim=2,
         )
 
         plocs_mask_indexes = plocs_mask.nonzero()
         plocs_inverse_mask_indexes = (~plocs_mask).nonzero()
-        plocs_full_mask_indexes = torch.cat((plocs_mask_indexes, plocs_inverse_mask_indexes), dim=0)
+        plocs_full_mask_indexes = torch.cat(
+            (plocs_mask_indexes, plocs_inverse_mask_indexes), dim=0
+        )
         _, index_order = plocs_full_mask_indexes[:, 0].sort(stable=True)
-        plocs_full_mask_sorted_indexes = plocs_full_mask_indexes[index_order.tolist(), :]
+        plocs_full_mask_sorted_indexes = plocs_full_mask_indexes[
+            index_order.tolist(), :
+        ]
 
         d = {}
         new_max_sources = plocs_mask.sum(dim=1).max()
@@ -204,7 +209,9 @@ class TileCatalog(BaseTileCatalog):
                 continue
             k = tile_param.shape[-1]
             param = rearrange(tile_param, "b nth ntw s k -> b (nth ntw s) k", k=k)
-            indices_for_param = repeat(indices_to_retrieve, "b nth_ntw_s -> b nth_ntw_s k", k=k)
+            indices_for_param = repeat(
+                indices_to_retrieve, "b nth_ntw_s -> b nth_ntw_s k", k=k
+            )
             param = torch.gather(param, dim=1, index=indices_for_param)
             if param_name in param_names_to_mask:
                 param = param * is_on_array.unsqueeze(-1)
@@ -263,7 +270,9 @@ class TileCatalog(BaseTileCatalog):
         tile_is_on_array_sampled = self.is_on_mask
         n_sources = reduce(tile_is_on_array_sampled, "b nth ntw d -> b", "sum")
         max_sources = int(n_sources.max().int().item())
-        tile_is_on_array = rearrange(tile_is_on_array_sampled, "b nth ntw d -> b (nth ntw d)")
+        tile_is_on_array = rearrange(
+            tile_is_on_array_sampled, "b nth ntw d -> b (nth ntw d)"
+        )
         indices_sorted = tile_is_on_array.long().argsort(dim=1, descending=True)
         indices_sorted = indices_sorted[:, :max_sources]
 
@@ -308,7 +317,9 @@ class TileCatalog(BaseTileCatalog):
         d = {}
         for key, val in sorted_self.items():
             if key == "n_sources":
-                d[key] = (sorted_self["n_sources"] - exclude_num).clamp(min=0, max=top_k)
+                d[key] = (sorted_self["n_sources"] - exclude_num).clamp(
+                    min=0, max=top_k
+                )
             else:
                 slicing_start = exclude_num
                 slicing_end = exclude_num + top_k
@@ -492,7 +503,9 @@ class FullCatalog(UserDict):
         keep = self[pname] < p_max
         keep = keep & (self[pname] > p_min)
         n_batches, max_sources, _ = keep.shape
-        as_indices = torch.arange(0, max_sources).expand(n_batches, max_sources).unsqueeze(-1)
+        as_indices = (
+            torch.arange(0, max_sources).expand(n_batches, max_sources).unsqueeze(-1)
+        )
         to_collect = torch.where(keep, as_indices, torch.ones_like(keep) * max_sources)
         to_collect = to_collect.sort(dim=1)[0]
 
@@ -587,12 +600,20 @@ class FullCatalog(UserDict):
 
         # prepare tensors for output #
         tile_cat_shape = (self.batch_size, n_tiles_h, n_tiles_w, max_sources_per_tile)
-        tile_n_sources = torch.zeros(tile_cat_shape[:3], dtype=torch.int64, device=self.device)
+        tile_n_sources = torch.zeros(
+            tile_cat_shape[:3], dtype=torch.int64, device=self.device
+        )
         tile_params: Dict[str, Tensor] = {}
         for k, v in self.items():
             if k in {"plocs", "n_sources"}:
                 continue
-            size = (self.batch_size, n_tiles_h, n_tiles_w, max_sources_per_tile, v.shape[-1])
+            size = (
+                self.batch_size,
+                n_tiles_h,
+                n_tiles_w,
+                max_sources_per_tile,
+                v.shape[-1],
+            )
             tile_params[k] = torch.zeros(size, dtype=v.dtype, device=self.device)
         tile_params["locs"] = torch.zeros((*tile_cat_shape, 2), device=self.device)
         if source_tile_coords.shape[1] == 0:
@@ -602,7 +623,9 @@ class FullCatalog(UserDict):
 
         # prepare plocs mask #
         is_on_mask = self.is_on_mask  # (b, bm)
-        plocs_mask = ((plocs >= plocs_start_point) & (plocs <= plocs_end_point)).all(dim=-1)
+        plocs_mask = ((plocs >= plocs_start_point) & (plocs <= plocs_end_point)).all(
+            dim=-1
+        )
         # take the intersection of plocs mask and source mask
         plocs_mask &= is_on_mask  # (b, bm)
         if filter_oob and plocs_mask.sum() == 0:
@@ -640,7 +663,9 @@ class FullCatalog(UserDict):
         num_shared_tiles_per_source = torch.gather(
             num_sources_on_per_tile, dim=1, index=source_to_tile_indices
         )  # (b, bm)
-        assert (torch.masked_select(num_shared_tiles_per_source, mask=~plocs_mask) == 0).all()
+        assert (
+            torch.masked_select(num_shared_tiles_per_source, mask=~plocs_mask) == 0
+        ).all()
         # for each source, find how many sources share the same tile with it #
 
         # test whether the max sources exceed the limit #
@@ -653,7 +678,9 @@ class FullCatalog(UserDict):
                 )
 
             for tile_k, tile_v in tile_params.items():
-                tile_params[tile_k] = self._pad_along_max_sources(tile_v, target_m=max_shared_tiles)
+                tile_params[tile_k] = self._pad_along_max_sources(
+                    tile_v, target_m=max_shared_tiles
+                )
         # test whether the max sources exceed the limit #
 
         # get n_sources for each tile #
@@ -667,8 +694,12 @@ class FullCatalog(UserDict):
 
         # for tile having more than one source, we add an offset to the sources on it #
         if max_shared_tiles > 1:
-            source_cum = torch.zeros_like(source_to_tile_indices, dtype=inter_int_type)  # (b, bm)
-            s_to_t_indices_level = torch.cumsum(source_to_tile_indices.amax(dim=-1) + 1, dim=0)
+            source_cum = torch.zeros_like(
+                source_to_tile_indices, dtype=inter_int_type
+            )  # (b, bm)
+            s_to_t_indices_level = torch.cumsum(
+                source_to_tile_indices.amax(dim=-1) + 1, dim=0
+            )
             s_to_t_indices_level = s_to_t_indices_level.unsqueeze(-1)  # (b, 1)
             s_to_t_indices = source_to_tile_indices + s_to_t_indices_level  # (b, bm)
             for max_s in range(2, max_shared_tiles + 1):
@@ -715,7 +746,9 @@ class FullCatalog(UserDict):
             # so that the offset added in previous section can work correctly
             transposed_v = rearrange(tile_v, "b nth ntw m k -> b (m nth ntw) k")
             pad = torch.zeros_like(transposed_v)[:, 0:1, :]  # (b 1 k)
-            transposed_v = torch.cat((transposed_v, pad), dim=1)  # (b (m nth ntw + 1) k)
+            transposed_v = torch.cat(
+                (transposed_v, pad), dim=1
+            )  # (b (m nth ntw + 1) k)
             # the points outside the plocs mask should be assigned to dummy dimension
             s_to_t_indices = torch.where(
                 plocs_mask,
@@ -753,7 +786,9 @@ class FullCatalog(UserDict):
 
         return TileCatalog(tile_params)
 
-    def filter_by_ploc_box(self, box_origin: torch.Tensor, box_len: float, exclude_box=False):
+    def filter_by_ploc_box(
+        self, box_origin: torch.Tensor, box_len: float, exclude_box=False
+    ):
         assert box_origin[0] + box_len <= self.height, "invalid box"
         assert box_origin[1] + box_len <= self.width, "invalid box"
 
@@ -761,7 +796,8 @@ class FullCatalog(UserDict):
         box_end_tensor = (box_origin + box_len).view(1, 1, 2).to(device=self.device)
 
         plocs_mask = torch.all(
-            (self["plocs"] < box_end_tensor) & (self["plocs"] > box_origin_tensor), dim=2
+            (self["plocs"] < box_end_tensor) & (self["plocs"] > box_origin_tensor),
+            dim=2,
         )
 
         if exclude_box:
@@ -769,9 +805,13 @@ class FullCatalog(UserDict):
 
         plocs_mask_indexes = plocs_mask.nonzero()
         plocs_inverse_mask_indexes = (~plocs_mask).nonzero()
-        plocs_full_mask_indexes = torch.cat((plocs_mask_indexes, plocs_inverse_mask_indexes), dim=0)
+        plocs_full_mask_indexes = torch.cat(
+            (plocs_mask_indexes, plocs_inverse_mask_indexes), dim=0
+        )
         _, index_order = plocs_full_mask_indexes[:, 0].sort(stable=True)
-        plocs_full_mask_sorted_indexes = plocs_full_mask_indexes[index_order.tolist(), :]
+        plocs_full_mask_sorted_indexes = plocs_full_mask_indexes[
+            index_order.tolist(), :
+        ]
 
         d = {}
         new_max_sources = plocs_mask.sum(dim=1).max()

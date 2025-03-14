@@ -1,4 +1,3 @@
-from hydra import compose, initialize
 import logging
 import math
 import os
@@ -11,12 +10,13 @@ from typing import List
 
 import pytorch_lightning as pl
 import torch
+from bliss.catalog import FullCatalog, TileCatalog
+from bliss.global_env import GlobalEnv
+from hydra import compose, initialize
 from torch import distributed as dist
 from torch.utils.data import DataLoader, Dataset, DistributedSampler, Sampler
 from torchvision import transforms
 
-from bliss.catalog import FullCatalog, TileCatalog
-from bliss.global_env import GlobalEnv
 
 class FullCatalogToTileTransform(torch.nn.Module):
     def __init__(self, tile_slen, max_sources, filter_oob=False):
@@ -131,7 +131,9 @@ class ChunkingDataset(Dataset):
         self.shuffle = False
         self.transform = transform
 
-        self.accumulated_file_sizes = torch.zeros(len(self.file_paths), dtype=torch.int64)
+        self.accumulated_file_sizes = torch.zeros(
+            len(self.file_paths), dtype=torch.int64
+        )
         for i, file_path in enumerate(self.file_paths):
             file_size_match = re.search(r"size_(\d+)", file_path)
             if file_size_match:
@@ -166,7 +168,9 @@ class ChunkingDataset(Dataset):
 
     def __getitem__(self, index):
         converted_index = (self.accumulated_file_sizes <= index).sum().item()
-        converted_sub_index = (index - self.accumulated_file_sizes[converted_index]).item()
+        converted_sub_index = (
+            index - self.accumulated_file_sizes[converted_index]
+        ).item()
         if self.buffered_file_index != converted_index:
             self.buffered_file_index = converted_index
             with open(self.file_paths[converted_index], "rb") as f:
@@ -190,7 +194,9 @@ class ChunkingDataset(Dataset):
             epoch_seed = 123
             right_shift_list = [0, *accumulated_file_sizes_list[:-1]]
             for start, end in zip(right_shift_list, accumulated_file_sizes_list):
-                output_list.append(random.Random(epoch_seed).sample(range(start, end), end - start))
+                output_list.append(
+                    random.Random(epoch_seed).sample(range(start, end), end - start)
+                )
             random.Random(epoch_seed).shuffle(output_list)
             # flatten the list
             return sum(output_list, [])
@@ -254,19 +260,25 @@ class CachedSimulatedDataModule(pl.LightningDataModule):
             return None
 
         if stage == "predict":
-            self.predict_dataset = self._get_dataset(self.file_paths, self.nontrain_transforms)
+            self.predict_dataset = self._get_dataset(
+                self.file_paths, self.nontrain_transforms
+            )
             return None
 
         raise RuntimeError(f"setup skips stage {stage}")
 
     def _load_file_paths_and_slices(self):
         file_names = [
-            f for f in sorted(os.listdir(str(self.cached_data_path))) if f.endswith(".pt")
+            f
+            for f in sorted(os.listdir(str(self.cached_data_path)))
+            if f.endswith(".pt")
         ]
         random.shuffle(file_names)
         if self.subset_fraction:
             file_names = file_names[: math.ceil(len(file_names) * self.subset_fraction)]
-        self.file_paths = [os.path.join(str(self.cached_data_path), f) for f in file_names]
+        self.file_paths = [
+            os.path.join(str(self.cached_data_path), f) for f in file_names
+        ]
 
         # parse slices from percentages to indices
         self.slices = self.parse_slices(self.splits, len(self.file_paths))
@@ -276,10 +288,14 @@ class CachedSimulatedDataModule(pl.LightningDataModule):
         return int(float(x.strip()) / 100 * length) if x.strip() else None
 
     def parse_slices(self, splits: str, length: int):
-        slices = [slice(0, 0) for _ in range(3)]  # default to empty slice for each split
+        slices = [
+            slice(0, 0) for _ in range(3)
+        ]  # default to empty slice for each split
         for i, data_split in enumerate(splits.split("/")):
             # map "start_percent:stop_percent" to slice(start_idx, stop_idx)
-            slices[i] = slice(*(self._percent_to_idx(val, length) for val in data_split.split(":")))
+            slices[i] = slice(
+                *(self._percent_to_idx(val, length) for val in data_split.split(":"))
+            )
         return slices
 
     def _get_dataset(self, sub_file_paths, defined_transforms, shuffle: bool = False):
@@ -289,7 +305,9 @@ class CachedSimulatedDataModule(pl.LightningDataModule):
 
     def _get_dataloader(self, my_dataset):
         distributed_is_used = dist.is_available() and dist.is_initialized()
-        sampler_type = DistributedChunkingSampler if distributed_is_used else ChunkingSampler
+        sampler_type = (
+            DistributedChunkingSampler if distributed_is_used else ChunkingSampler
+        )
         return DataLoader(
             my_dataset,
             batch_size=self.batch_size,

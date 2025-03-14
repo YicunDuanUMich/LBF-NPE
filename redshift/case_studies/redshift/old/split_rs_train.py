@@ -20,7 +20,9 @@ def split_as_train_val(
     Returns:
         train_set, val_set, test_set
     """
-    train_val_set, test_set = train_test_split(df, test_size=test_size, random_state=random_state)
+    train_val_set, test_set = train_test_split(
+        df, test_size=test_size, random_state=random_state
+    )
     train_set, val_set = train_test_split(
         train_val_set, test_size=test_size, random_state=random_state
     )
@@ -35,7 +37,9 @@ def main(source, outname):
     print("reading dataset")  # noqa: WPS421
     df = pd.read_pickle(path)
     print("spliting dataset")  # noqa: WPS421
-    train_set, val_set, test_set = split_as_train_val(df, test_size=0.2, random_state=42)
+    train_set, val_set, test_set = split_as_train_val(
+        df, test_size=0.2, random_state=42
+    )
     train_set.reset_index(drop=True, inplace=True)
     val_set.reset_index(drop=True, inplace=True)
     test_set.reset_index(drop=True, inplace=True)

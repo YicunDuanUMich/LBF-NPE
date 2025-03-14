@@ -11,10 +11,9 @@ import torch
 from astropy.io import fits
 from astropy.io.fits import Header
 from astropy.wcs import WCS
-from einops import rearrange
-
 from bliss.cached_dataset import CachedSimulatedDataModule
 from bliss.catalog import FullCatalog, SourceType
+from einops import rearrange
 
 
 def wcs_from_wcs_header_str(wcs_header_str: str):
@@ -28,7 +27,9 @@ def map_nested_dicts(cur_dict, func):
 
 
 def split_list(ori_list, sub_list_len):
-    return [ori_list[i : (i + sub_list_len)] for i in range(0, len(ori_list), sub_list_len)]
+    return [
+        ori_list[i : (i + sub_list_len)] for i in range(0, len(ori_list), sub_list_len)
+    ]
 
 
 def unpack_dict(ori_dict):
@@ -36,11 +37,19 @@ def unpack_dict(ori_dict):
 
 
 def split_tensor(
-    ori_tensor: torch.Tensor, split_size: int, split_first_dim: int, split_second_dim: int
+    ori_tensor: torch.Tensor,
+    split_size: int,
+    split_first_dim: int,
+    split_second_dim: int,
 ):
     tensor_splits = torch.stack(ori_tensor.split(split_size, dim=split_first_dim))
-    tensor_splits = torch.stack(tensor_splits.split(split_size, dim=split_second_dim + 1), dim=1)
-    return [sub_tensor.squeeze(0) for sub_tensor in tensor_splits.flatten(0, 1).split(1, dim=0)]
+    tensor_splits = torch.stack(
+        tensor_splits.split(split_size, dim=split_second_dim + 1), dim=1
+    )
+    return [
+        sub_tensor.squeeze(0)
+        for sub_tensor in tensor_splits.flatten(0, 1).split(1, dim=0)
+    ]
 
 
 class DC2DataModule(CachedSimulatedDataModule):
@@ -92,7 +101,9 @@ class DC2DataModule(CachedSimulatedDataModule):
         assert (
             self.image_lim[0] % self.n_image_split == 0
         ), "image_lim is not divisible by n_image_split"
-        assert (self.image_lim[0] // self.n_image_split) % self.tile_slen == 0, "invalid tile_slen"
+        assert (
+            self.image_lim[0] // self.n_image_split
+        ) % self.tile_slen == 0, "invalid tile_slen"
 
         self.bands = self.BANDS
         self.n_bands = len(self.BANDS)
@@ -124,7 +135,9 @@ class DC2DataModule(CachedSimulatedDataModule):
     def prepare_data(self):  # noqa: WPS324
         if self.cached_data_path.exists():
             logger = logging.getLogger("DC2DataModule")
-            warning_msg = "WARNING: cached data already exists at [%s], we directly use it\n"
+            warning_msg = (
+                "WARNING: cached data already exists at [%s], we directly use it\n"
+            )
             logger.warning(warning_msg, str(self.cached_data_path))
             return None
 
@@ -136,7 +149,9 @@ class DC2DataModule(CachedSimulatedDataModule):
         n_image = self._load_image_and_bg_files_list()
 
         if self.prepare_data_processes_num > 1:
-            with multiprocessing.Pool(processes=self.prepare_data_processes_num) as process_pool:
+            with multiprocessing.Pool(
+                processes=self.prepare_data_processes_num
+            ) as process_pool:
                 process_pool.map(
                     self.generate_cached_data,
                     list(range(n_image)),
@@ -221,7 +236,9 @@ class DC2DataModule(CachedSimulatedDataModule):
             },
         }
 
-    def split_image_and_tile_cat(self, image, tile_cat, tile_cat_keys_to_split, psf_params):
+    def split_image_and_tile_cat(
+        self, image, tile_cat, tile_cat_keys_to_split, psf_params
+    ):
         # split image
         split_lim = self.image_lim[0] // self.n_image_split
         image_splits = split_tensor(image, split_lim, 1, 2)
@@ -288,9 +305,7 @@ class DC2DataModule(CachedSimulatedDataModule):
                 tmp_data_cached.append(split_clone)
             assert data_count < 1e5 and image_index < 1e5, "too many cached data files"
             assert len(tmp_data_cached) < 1e5, "too many cached data in one file"
-            cached_data_file_name = (
-                f"cached_data_{image_index:04d}_{data_count:04d}_size_{len(tmp_data_cached):04d}.pt"
-            )
+            cached_data_file_name = f"cached_data_{image_index:04d}_{data_count:04d}_size_{len(tmp_data_cached):04d}.pt"
             cached_data_file_path = self.cached_data_path / cached_data_file_name
             with open(cached_data_file_path, "wb") as cached_data_file:
                 torch.save(tmp_data_cached, cached_data_file)
@@ -363,7 +378,9 @@ class DC2FullCatalog(FullCatalog):
 
         plocs_start_point = torch.tensor([0.0, 0.0]).view(1, 1, -1)
         plocs_end_point = torch.tensor([height, width]).view(1, 1, -1)
-        plocs_mask = ((d["plocs"] > plocs_start_point) & (d["plocs"] < plocs_end_point)).all(dim=-1)
+        plocs_mask = (
+            (d["plocs"] > plocs_start_point) & (d["plocs"] < plocs_end_point)
+        ).all(dim=-1)
         plocs_mask = plocs_mask.squeeze(0)
         for k, v in d.items():
             d[k] = v[:, plocs_mask, :]
@@ -392,11 +409,18 @@ class DC2FullCatalog(FullCatalog):
         psf_params_list = []
         for b in bands:
             flux_list.append(torch.from_numpy((catalog["flux_" + b]).values))
-            psf_params_name = ["IxxPSF_pixel_", "IyyPSF_pixel_", "IxyPSF_pixel_", "psf_fwhm_"]
+            psf_params_name = [
+                "IxxPSF_pixel_",
+                "IyyPSF_pixel_",
+                "IxyPSF_pixel_",
+                "psf_fwhm_",
+            ]
             psf_params_cur_band = []
             for i in psf_params_name:
                 if median:
-                    median_psf = np.nanmedian((catalog[i + b]).values).astype(np.float32)
+                    median_psf = np.nanmedian((catalog[i + b]).values).astype(
+                        np.float32
+                    )
                     psf_params_cur_band.append(median_psf)
                 else:
                     psf_params_cur_band.append(catalog[i + b].values.astype(np.float32))

@@ -5,10 +5,9 @@ import GCRCatalogs
 import hydra
 import numpy as np
 import pandas as pd
+from case_studies.redshift.artifacts.redshift_dc2 import RedshiftDC2DataModule
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
-
-from case_studies.redshift.artifacts.redshift_dc2 import RedshiftDC2DataModule
 
 logging.basicConfig(level=logging.INFO)
 
@@ -29,7 +28,9 @@ def create_rail_artifacts(rail_cfg: DictConfig):
     lsst_root_dir = rail_cfg.pipeline.lsst_root_dir
     GCRCatalogs.set_root_dir(lsst_root_dir)
     lsst_catalog_gcr = GCRCatalogs.load_catalog(rail_cfg.pipeline.truth_match_catalog)
-    lsst_catalog_subset = lsst_catalog_gcr.get_quantities(list(rail_cfg.pipeline.quantities))
+    lsst_catalog_subset = lsst_catalog_gcr.get_quantities(
+        list(rail_cfg.pipeline.quantities)
+    )
     lsst_catalog_df = pd.DataFrame(lsst_catalog_subset)
 
     # Drop rows with inf or NaN
@@ -58,14 +59,20 @@ def create_rail_artifacts(rail_cfg: DictConfig):
     # Save pickle for RAIL-based training.
     train_nrow = rail_cfg.pipeline.train_size
     val_nrow = rail_cfg.pipeline.val_size
-    lsst_catalog_df_nona_newname[:train_nrow].to_pickle(log_dir / "lsst_train_nona_200k.pkl")
-    lsst_catalog_df_nona_newname[-1 - val_nrow - 1 :].to_pickle(log_dir / "lsst_val_nona_100k.pkl")
+    lsst_catalog_df_nona_newname[:train_nrow].to_pickle(
+        log_dir / "lsst_train_nona_200k.pkl"
+    )
+    lsst_catalog_df_nona_newname[-1 - val_nrow - 1 :].to_pickle(
+        log_dir / "lsst_val_nona_100k.pkl"
+    )
 
 
 # ------------- BLISS ----------- #
 def create_bliss_artifacts(bliss_cfg: DictConfig):
     """CONSTRUCT BATCHES (.pt files) FOR DATA LOADING."""
-    logging.info("Creating BLISS artifacts at %s", bliss_cfg.paths.processed_data_dir_bliss)
+    logging.info(
+        "Creating BLISS artifacts at %s", bliss_cfg.paths.processed_data_dir_bliss
+    )
     dc2: RedshiftDC2DataModule = instantiate(bliss_cfg.surveys.dc2)
     dc2.prepare_data()
 

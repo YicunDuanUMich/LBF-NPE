@@ -12,7 +12,15 @@ from splinex.splinex.utils import clamp_ctrls, compute_knots
 class DeclanBSpline:
     """B-Spline interpolation in jax."""
 
-    def __init__(self, min_val: float, max_val: float, nknots: int, n_grid_points: int, degree: int = 3, order: int = 2):
+    def __init__(
+        self,
+        min_val: float,
+        max_val: float,
+        nknots: int,
+        n_grid_points: int,
+        degree: int = 3,
+        order: int = 2,
+    ):
         """Initialize the B-spline.
 
         Args:
@@ -25,7 +33,9 @@ class DeclanBSpline:
         self.min_val = min_val
         self.max_val = max_val
         self.knots = jnp.linspace(min_val, max_val, nknots)
-        self.knots = jnp.concatenate([jnp.repeat(min_val, degree), self.knots, jnp.repeat(max_val, degree)])
+        self.knots = jnp.concatenate(
+            [jnp.repeat(min_val, degree), self.knots, jnp.repeat(max_val, degree)]
+        )
 
         self.t_values = jnp.linspace(min_val, max_val, n_grid_points)
 
@@ -334,4 +344,3 @@ class BSpline:
                 0.0,
             )
             return left_term - right_term
-

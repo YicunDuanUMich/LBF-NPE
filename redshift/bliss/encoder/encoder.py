@@ -3,18 +3,17 @@ from typing import Optional
 
 import pytorch_lightning as pl
 import torch
-from torch import nn
-from torch.distributions import Categorical
-from torch.optim import Adam
-from torch.optim.lr_scheduler import MultiStepLR
-from torchmetrics import MetricCollection
-
 from bliss.catalog import TileCatalog
 from bliss.encoder.convnet_layers import C3, ConvBlock, Detect
 from bliss.encoder.convnets import FeaturesNet
 from bliss.encoder.metrics import CatalogMatcher
 from bliss.encoder.variational_dist import VariationalDist
 from bliss.global_env import GlobalEnv
+from torch import nn
+from torch.distributions import Categorical
+from torch.optim import Adam
+from torch.optim.lr_scheduler import MultiStepLR
+from torchmetrics import MetricCollection
 
 
 class Encoder(pl.LightningModule):
@@ -75,7 +74,9 @@ class Encoder(pl.LightningModule):
         self.sample_image_renders = sample_image_renders
         self.matcher = matcher
         self.optimizer_params = optimizer_params
-        self.scheduler_params = scheduler_params if scheduler_params else {"milestones": []}
+        self.scheduler_params = (
+            scheduler_params if scheduler_params else {"milestones": []}
+        )
         self.use_double_detect = use_double_detect
         self.use_checkerboard = use_checkerboard
         self.n_sampler_colors = n_sampler_colors
@@ -93,7 +94,9 @@ class Encoder(pl.LightningModule):
 
     def initialize_networks(self):
         assert self.tile_slen in {2, 4}, "tile_slen must be 2 or 4"
-        ch_per_band = sum(inorm.num_channels_per_band() for inorm in self.image_normalizers)
+        ch_per_band = sum(
+            inorm.num_channels_per_band() for inorm in self.image_normalizers
+        )
         num_features = 256
         self.features_net = FeaturesNet(
             n_bands=len(self.survey_bands),
@@ -155,7 +158,9 @@ class Encoder(pl.LightningModule):
 
     def detect_first(self, x_features_color):
         batch_size, _n_features, ht, wt = x_features_color.shape[0:4]
-        xec = self.x_empty_context.weight.view(1, -1, 1, 1).expand(batch_size, -1, ht, wt)
+        xec = self.x_empty_context.weight.view(1, -1, 1, 1).expand(
+            batch_size, -1, ht, wt
+        )
         x_feature_color_empty = torch.cat((x_features_color, xec), dim=1)
         return self.detection_net(x_feature_color_empty)
 
@@ -163,7 +168,9 @@ class Encoder(pl.LightningModule):
         if history_cat is None:
             # detections (1), flux (1), and locs (2) are the properties we condition on
             dim = 1 if self.minimalist_conditioning else 2
-            masked_history = torch.zeros_like(history_mask, dtype=torch.float).unsqueeze(1)
+            masked_history = torch.zeros_like(
+                history_mask, dtype=torch.float
+            ).unsqueeze(1)
             masked_history = masked_history.expand(-1, dim, -1, -1)
         else:
             history_cat1 = history_cat.get_brightest_sources_per_tile(
@@ -401,7 +408,9 @@ class Encoder(pl.LightningModule):
             self.report_metrics(self.sample_metrics, "val/sample", show_epoch=True)
             self.sample_metrics.reset()
         if self.sample_image_renders is not None:
-            self.report_metrics(self.sample_image_renders, "val/image_renders", show_epoch=True)
+            self.report_metrics(
+                self.sample_image_renders, "val/image_renders", show_epoch=True
+            )
 
     def test_step(self, batch, batch_idx):
         """Pytorch lightning method."""

@@ -2,11 +2,10 @@ import math
 
 import numpy as np
 import torch
+from bliss.catalog import FullCatalog
 from matplotlib import pyplot as plt
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from torchmetrics import Metric
-
-from bliss.catalog import FullCatalog
 
 
 class PlotSampleImages(Metric):
@@ -62,7 +61,9 @@ class PlotSampleImages(Metric):
         if self.current_epoch % self.frequency != 0:
             return None
         est_cat = self.sample_with_mode
-        return plot_detections(self.images, self.target_cat_cropped, est_cat, margin_px=mp)
+        return plot_detections(
+            self.images, self.target_cat_cropped, est_cat, margin_px=mp
+        )
 
 
 def plot_detections(images, true_cat, est_cat, margin_px, ticks=None, figsize=None):
@@ -81,7 +82,9 @@ def plot_detections(images, true_cat, est_cat, margin_px, ticks=None, figsize=No
     axes = axes.flatten() if nrows > 1 else [axes]  # flatten
 
     for ax_idx, ax in enumerate(axes):
-        if ax_idx >= len(img_ids):  # don't plot on this ax if there aren't enough images
+        if ax_idx >= len(
+            img_ids
+        ):  # don't plot on this ax if there aren't enough images
             break
 
         img_id = img_ids[ax_idx]
@@ -111,9 +114,15 @@ def plot_detections(images, true_cat, est_cat, margin_px, ticks=None, figsize=No
         )
         fig.colorbar(im, cax=cax, orientation="vertical")
 
-        plot_plocs(true_cat, ax, img_id, "galaxy", bp=margin_px, color="r", marker="x", s=20)
-        plot_plocs(true_cat, ax, img_id, "star", bp=margin_px, color="m", marker="x", s=20)
-        plot_plocs(est_cat, ax, img_id, "all", bp=margin_px, color="b", marker="+", s=30)
+        plot_plocs(
+            true_cat, ax, img_id, "galaxy", bp=margin_px, color="r", marker="x", s=20
+        )
+        plot_plocs(
+            true_cat, ax, img_id, "star", bp=margin_px, color="m", marker="x", s=20
+        )
+        plot_plocs(
+            est_cat, ax, img_id, "all", bp=margin_px, color="b", marker="+", s=30
+        )
 
         if ax_idx == 0:
             ax.scatter(None, None, color="r", marker="x", s=20, label="t.gal")
@@ -160,7 +169,9 @@ def plot_plocs(catalog, ax, idx, filter_by="all", bp=0, **kwargs):
         case "star":
             keep = catalog.star_bools[idx, :].squeeze(-1).bool()
         case "all":
-            keep = torch.ones(catalog.max_sources, dtype=torch.bool, device=catalog["plocs"].device)
+            keep = torch.ones(
+                catalog.max_sources, dtype=torch.bool, device=catalog["plocs"].device
+            )
         case list():
             keep = filter_by
         case _:

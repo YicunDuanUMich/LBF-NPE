@@ -10,6 +10,7 @@ import optax  # https://github.com/deepmind/optax
 
 # We'll use PyTorch to load the dataset.
 import torch
+
 # import torchvision
 # import torchvision.transforms as transforms
 from jaxtyping import Array, Float, PRNGKeyArray
@@ -46,7 +47,8 @@ class PatchEmbedding(eqx.Module):
         x = jax.vmap(self.linear)(x)
 
         return x
-    
+
+
 class AttentionBlock(eqx.Module):
     layer_norm1: eqx.nn.LayerNorm
     layer_norm2: eqx.nn.LayerNorm
@@ -97,7 +99,8 @@ class AttentionBlock(eqx.Module):
         x = x + input_x
 
         return x
-    
+
+
 class VisionTransformer(eqx.Module):
     patch_embedding: PatchEmbedding
     positional_embedding: jnp.ndarray
@@ -168,7 +171,7 @@ class VisionTransformer(eqx.Module):
         x = self.mlp(x)
 
         return x
-    
+
 
 # # Hyperparameters
 # lr = 0.0001
@@ -448,7 +451,6 @@ class UNet(eqx.Module):
         dims = [hidden_size] + [hidden_size * m for m in dim_mults]
         in_out = list(exact_zip(dims[:-1], dims[1:]))
 
-
         self.mlp = eqx.nn.MLP(
             32,
             out_dim,
@@ -661,34 +663,35 @@ class UNet(eqx.Module):
         #     h = layer(h)
         # return h
 
-import equinox as eqx
-import jax
-import jax.numpy as jnp
-from jax import random
+
+from typing import List, Tuple
+
+# NN library
+import equinox as eqx  # https://github.com/patrick-kidger/equinox
+
 # import time
 import jax  # https://github.com/google/jax
 import jax.numpy as jnp
+import matplotlib.pyplot as plt
+
 # import optax  # https://github.com/deepmind/optax
 # import torch  # https://pytorch.org
 # import torchvision  # https://pytorch.org
 import numpy as np
-import matplotlib.pyplot as plt
-from torch.utils.data import TensorDataset, DataLoader, random_split
+from jax import random
 from jaxtyping import Array, Float, Int, PyTree  # https://github.com/google/jaxtyping
-from typing import List, Tuple
+from torch.utils.data import DataLoader, TensorDataset, random_split
 
-# NN library
-import equinox as eqx # https://github.com/patrick-kidger/equinox
 
 # Defining the MLP model, and inherit the eqx.Module class
 class MLP(eqx.Module):
     """Multi-Layer Perceptron (MLP) neural network model."""
-    
+
     layers: List
-        
+
     def __init__(
-        self, 
-        layer_sizes, 
+        self,
+        layer_sizes,
         key,
     ):
         """
@@ -698,28 +701,26 @@ class MLP(eqx.Module):
             layer_sizes: A list of integers representing the sizes of each layer in the MLP.
             key: The JAX random key used for initialization.
         """
-        
+
         self.layers = []
-        
-        for (feat_in, feat_out) in zip(layer_sizes[:-2], layer_sizes[1:-1]):
+
+        for feat_in, feat_out in zip(layer_sizes[:-2], layer_sizes[1:-1]):
             key, subkey = jax.random.split(key)
-            
+
             self.layers.append(
                 eqx.nn.Linear(feat_in, feat_out, use_bias=True, key=subkey)
             )  # fully-connected layer
-            self.layers.append(
-                jnp.tanh
-            )  # activation function
-        
+            self.layers.append(jnp.tanh)  # activation function
+
         key, subkey = jax.random.split(key)
-        
+
         self.layers.append(
             eqx.nn.Linear(layer_sizes[-2], layer_sizes[-1], use_bias=True, key=subkey)
         )  # final layer
-    
+
     # __call__ turns an instance of this class into a callable object, which behaves like a function
     def __call__(
-        self, 
+        self,
         x: Float[Array, "1 1"],
     ) -> Float[Array, "1 1"]:
         """
@@ -735,7 +736,5 @@ class MLP(eqx.Module):
         # apply each layer in sequence
         for layer in self.layers:
             x = layer(x)
-            
+
         return x
-
-

@@ -2,12 +2,11 @@
 from typing import List, Union
 
 import torch
+from bliss.catalog import BaseTileCatalog
+from bliss.encoder.metrics import CatalogMatcher
 from einops import rearrange
 from torch import Tensor
 from torchmetrics import Metric
-
-from bliss.catalog import BaseTileCatalog
-from bliss.encoder.metrics import CatalogMatcher
 
 
 def convert_nmgy_to_njymag(nmgy):
@@ -48,7 +47,9 @@ class MetricBin(Metric):
 class RedshiftMeanSquaredError(Metric):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.add_state("sum_squared_error", default=torch.zeros(1), dist_reduce_fx="sum")
+        self.add_state(
+            "sum_squared_error", default=torch.zeros(1), dist_reduce_fx="sum"
+        )
         self.add_state("total", default=torch.zeros(1), dist_reduce_fx="sum")
 
     def update(self, true_cat, est_cat, matching):
@@ -82,7 +83,9 @@ class RedshiftMeanSquaredErrorBin(MetricBin):
         **kwargs,
     ):
         super().__init__(**kwargs)
-        self.add_state("sum_squared_error", default=torch.zeros(self.n_bins), dist_reduce_fx="sum")
+        self.add_state(
+            "sum_squared_error", default=torch.zeros(self.n_bins), dist_reduce_fx="sum"
+        )
         self.add_state("total", default=torch.zeros(self.n_bins), dist_reduce_fx="sum")
 
     def update(self, true_cat, est_cat, matching):
@@ -116,7 +119,8 @@ class RedshiftMeanSquaredErrorBin(MetricBin):
         print(f"total num of pts: {self.total}")  # noqa: WPS421
         mse_per_bin = self.sum_squared_error / self.total
         mse_per_bin_results = {
-            f"redshifts/mse_bin_{i}": mse_per_bin[i].item() for i in range(len(mse_per_bin))
+            f"redshifts/mse_bin_{i}": mse_per_bin[i].item()
+            for i in range(len(mse_per_bin))
         }
         return {**mse_per_bin_results}
 
@@ -127,7 +131,9 @@ class RedshiftMeanSquaredErrorBlendedness(MetricBin):
         **kwargs,
     ):
         super().__init__(**kwargs)
-        self.add_state("sum_squared_error", default=torch.zeros(self.n_bins), dist_reduce_fx="sum")
+        self.add_state(
+            "sum_squared_error", default=torch.zeros(self.n_bins), dist_reduce_fx="sum"
+        )
         self.add_state("total", default=torch.zeros(self.n_bins), dist_reduce_fx="sum")
 
     def update(self, true_cat, est_cat, matching):
@@ -145,7 +151,9 @@ class RedshiftMeanSquaredErrorBlendedness(MetricBin):
                 true_red = true_cat["redshifts"][i, tcat_matches, :].to(self.device)
                 est_red = est_cat["redshifts"][i, ecat_matches, :].to(self.device)
 
-            true_blendedness = true_cat["blendedness"][i][..., 0][tcat_matches].to(self.device)
+            true_blendedness = true_cat["blendedness"][i][..., 0][tcat_matches].to(
+                self.device
+            )
             bin_indices = torch.bucketize(true_blendedness, cutoffs)
 
             red_err = (true_red - est_red).abs() ** 2
@@ -160,7 +168,8 @@ class RedshiftMeanSquaredErrorBlendedness(MetricBin):
         print(f"total num of pts: {self.total}")  # noqa: WPS421
         mse_per_bin = self.sum_squared_error / self.total
         mse_per_bin_results = {
-            f"redshifts/mse_blend_bin_{i}": mse_per_bin[i].item() for i in range(len(mse_per_bin))
+            f"redshifts/mse_blend_bin_{i}": mse_per_bin[i].item()
+            for i in range(len(mse_per_bin))
         }
         return {**mse_per_bin_results}
 
@@ -171,7 +180,9 @@ class RedshiftMeanSquaredErrorTrueRedshift(MetricBin):
         **kwargs,
     ):
         super().__init__(**kwargs)
-        self.add_state("sum_squared_error", default=torch.zeros(self.n_bins), dist_reduce_fx="sum")
+        self.add_state(
+            "sum_squared_error", default=torch.zeros(self.n_bins), dist_reduce_fx="sum"
+        )
         self.add_state("total", default=torch.zeros(self.n_bins), dist_reduce_fx="sum")
 
     def update(self, true_cat, est_cat, matching):
@@ -189,7 +200,9 @@ class RedshiftMeanSquaredErrorTrueRedshift(MetricBin):
                 true_red = true_cat["redshifts"][i, tcat_matches, :].to(self.device)
                 est_red = est_cat["redshifts"][i, ecat_matches, :].to(self.device)
 
-            true_redshifts = true_cat["redshifts"][i][..., 0][tcat_matches].to(self.device)
+            true_redshifts = true_cat["redshifts"][i][..., 0][tcat_matches].to(
+                self.device
+            )
             bin_indices = torch.bucketize(true_redshifts, cutoffs)
 
             red_err = (true_red - est_red).abs() ** 2
@@ -254,7 +267,9 @@ class RedshiftOutlierFractionBin(MetricBin):
         **kwargs,
     ):
         super().__init__(**kwargs)
-        self.add_state("num_outlier", default=torch.zeros(self.n_bins), dist_reduce_fx="sum")
+        self.add_state(
+            "num_outlier", default=torch.zeros(self.n_bins), dist_reduce_fx="sum"
+        )
         self.add_state("total", default=torch.zeros(self.n_bins), dist_reduce_fx="sum")
 
     def update(self, true_cat, est_cat, matching):
@@ -339,7 +354,9 @@ class RedshiftOutlierFractionCataBin(MetricBin):
         **kwargs,
     ):
         super().__init__(**kwargs)
-        self.add_state("num_outlier_cata", default=torch.zeros(self.n_bins), dist_reduce_fx="sum")
+        self.add_state(
+            "num_outlier_cata", default=torch.zeros(self.n_bins), dist_reduce_fx="sum"
+        )
         self.add_state("total", default=torch.zeros(self.n_bins), dist_reduce_fx="sum")
 
     def update(self, true_cat, est_cat, matching):
@@ -373,7 +390,9 @@ class RedshiftOutlierFractionCataBin(MetricBin):
     def compute(self):
         outlier_fraction_cata_per_bin = self.num_outlier_cata / self.total
         outlier_fraction_cata_per_bin_results = {
-            f"redshifts/outlier_fraction_cata_bin_{i}": outlier_fraction_cata_per_bin[i].item()
+            f"redshifts/outlier_fraction_cata_bin_{i}": outlier_fraction_cata_per_bin[
+                i
+            ].item()
             for i in range(len(outlier_fraction_cata_per_bin))
         }
         return {**outlier_fraction_cata_per_bin_results}
@@ -460,11 +479,17 @@ class RedshiftNormalizedMedianAbsDevBin(MetricBin):
             metrics.append(torch.tensor([], device=self.device))
         for i, metric in enumerate(self.metrics):
             metric = metric.to(self.device)
-            metrics[i % self.n_bins] = torch.cat((metrics[i % self.n_bins], metric), dim=0)
+            metrics[i % self.n_bins] = torch.cat(
+                (metrics[i % self.n_bins], metric), dim=0
+            )
 
         # compute
-        bias_per_bin = [torch.median(metric) for metric in metrics]  # [tensor1, tensor2]
-        nmad_all_per_bin = [torch.abs(metric - bias) for metric, bias in zip(metrics, bias_per_bin)]
+        bias_per_bin = [
+            torch.median(metric) for metric in metrics
+        ]  # [tensor1, tensor2]
+        nmad_all_per_bin = [
+            torch.abs(metric - bias) for metric, bias in zip(metrics, bias_per_bin)
+        ]
         nmad = [1.4826 * torch.median(nmad_all) for nmad_all in nmad_all_per_bin]
         return {f"redshifts/nmad_bin_{i}": nmad[i].item() for i in range(len(nmad))}
 
@@ -539,7 +564,9 @@ class RedshiftBiasBin(MetricBin):
 
             for bin_idx, metric in zip(bin_indices, metrics):
                 metric = metric.to(self.bias[bin_idx].device)
-                self.bias[bin_idx] = torch.cat((self.bias[bin_idx], metric.unsqueeze(0)), dim=0)
+                self.bias[bin_idx] = torch.cat(
+                    (self.bias[bin_idx], metric.unsqueeze(0)), dim=0
+                )
 
     def compute(self):
         # reduce across distributed system
@@ -548,11 +575,16 @@ class RedshiftBiasBin(MetricBin):
             metrics.append(torch.tensor([], device=self.device))
         for i, metric in enumerate(self.bias):
             metric = metric.to(self.device)
-            metrics[i % self.n_bins] = torch.cat((metrics[i % self.n_bins], metric), dim=0)
+            metrics[i % self.n_bins] = torch.cat(
+                (metrics[i % self.n_bins], metric), dim=0
+            )
 
         # compute
         bias_per_bin = [torch.median(metric) for metric in metrics]
-        return {f"redshifts/bias_bin_{i}": bias_per_bin[i].item() for i in range(len(bias_per_bin))}
+        return {
+            f"redshifts/bias_bin_{i}": bias_per_bin[i].item()
+            for i in range(len(bias_per_bin))
+        }
 
     def reset(self):
         # Reset the state to the initial empty tensors
@@ -625,7 +657,9 @@ class RedshiftAbsBiasBin(MetricBin):
 
             for bin_idx, metric in zip(bin_indices, metrics):
                 metric = metric.to(self.bias[bin_idx].device)
-                self.bias[bin_idx] = torch.cat((self.bias[bin_idx], metric.unsqueeze(0)), dim=0)
+                self.bias[bin_idx] = torch.cat(
+                    (self.bias[bin_idx], metric.unsqueeze(0)), dim=0
+                )
 
     def compute(self):
         # reduce across distributed system
@@ -634,12 +668,15 @@ class RedshiftAbsBiasBin(MetricBin):
             metrics.append(torch.tensor([], device=self.device))
         for i, metric in enumerate(self.bias):
             metric = metric.to(self.device)
-            metrics[i % self.n_bins] = torch.cat((metrics[i % self.n_bins], metric), dim=0)
+            metrics[i % self.n_bins] = torch.cat(
+                (metrics[i % self.n_bins], metric), dim=0
+            )
 
         # compute
         bias_per_bin = [torch.median(metric) for metric in metrics]
         return {
-            f"redshifts/bias_abs_bin_{i}": bias_per_bin[i].item() for i in range(len(bias_per_bin))
+            f"redshifts/bias_abs_bin_{i}": bias_per_bin[i].item()
+            for i in range(len(bias_per_bin))
         }
 
     def reset(self):
@@ -668,7 +705,9 @@ class RedshiftsCatalogMatcher(CatalogMatcher):
         Returns:
             matched index based on self.match_gating
         """
-        assert isinstance(true_cat, BaseTileCatalog) and isinstance(est_cat, BaseTileCatalog)
+        assert isinstance(true_cat, BaseTileCatalog) and isinstance(
+            est_cat, BaseTileCatalog
+        )
         assert true_cat.batch_size == est_cat.batch_size
 
         matching = []

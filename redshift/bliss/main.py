@@ -5,11 +5,10 @@ from pathlib import Path
 import hydra
 import pytorch_lightning as pl
 import torch
-from hydra.utils import instantiate
-from omegaconf import DictConfig, OmegaConf
-
 from bliss.catalog import TileCatalog
 from bliss.global_env import GlobalEnv
+from hydra.utils import instantiate
+from omegaconf import DictConfig, OmegaConf
 
 # ============================== Data Generation ==============================
 
@@ -43,7 +42,9 @@ def generate_one_file(gen_cfg: DictConfig, file_idx: int):
     logger = logging.getLogger(__name__)
 
     for b in range(gen_cfg.n_batches_per_file):
-        logger.info(f"{current_process().name}: Generating batch {b} of file {file_idx}")
+        logger.info(
+            f"{current_process().name}: Generating batch {b} of file {file_idx}"
+        )
 
         tile_catalog = prior.sample()
         images, psf_params = decoder.render_images(tile_catalog)
@@ -69,7 +70,9 @@ def generate_one_file(gen_cfg: DictConfig, file_idx: int):
             file_datum = {k: v[i] for k, v in batch.items() if k != "tile_catalog"}
 
             if not gen_cfg.store_full_catalog:
-                file_datum["tile_catalog"] = {k: v[i] for k, v in batch["tile_catalog"].items()}
+                file_datum["tile_catalog"] = {
+                    k: v[i] for k, v in batch["tile_catalog"].items()
+                }
             else:
                 file_datum["full_catalog"] = {k: v[i] for k, v in full_cat.items()}
 
@@ -126,7 +129,9 @@ def train(train_cfg: DictConfig):
 
 def predict(predict_cfg):
     encoder = instantiate(predict_cfg.encoder)
-    enc_state_dict = torch.load(predict_cfg.weight_save_path, map_location=predict_cfg.device)
+    enc_state_dict = torch.load(
+        predict_cfg.weight_save_path, map_location=predict_cfg.device
+    )
     if predict_cfg.weight_save_path.endswith(".ckpt"):
         enc_state_dict = enc_state_dict["state_dict"]
     encoder.load_state_dict(enc_state_dict)

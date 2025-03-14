@@ -10,6 +10,7 @@ import optax  # https://github.com/deepmind/optax
 
 # We'll use PyTorch to load the dataset.
 import torch
+
 # import torchvision
 # import torchvision.transforms as transforms
 from jaxtyping import Array, Float, PRNGKeyArray
@@ -46,7 +47,8 @@ class PatchEmbedding(eqx.Module):
         x = jax.vmap(self.linear)(x)
 
         return x
-    
+
+
 class AttentionBlock(eqx.Module):
     layer_norm1: eqx.nn.LayerNorm
     layer_norm2: eqx.nn.LayerNorm
@@ -97,7 +99,8 @@ class AttentionBlock(eqx.Module):
         x = x + input_x
 
         return x
-    
+
+
 class VisionTransformer(eqx.Module):
     patch_embedding: PatchEmbedding
     positional_embedding: jnp.ndarray
@@ -168,7 +171,7 @@ class VisionTransformer(eqx.Module):
         x = self.mlp(x)
 
         return x
-    
+
 
 # # Hyperparameters
 # lr = 0.0001
@@ -447,7 +450,6 @@ class UNet(eqx.Module):
 
         dims = [hidden_size] + [hidden_size * m for m in dim_mults]
         in_out = list(exact_zip(dims[:-1], dims[1:]))
-
 
         self.mlp = eqx.nn.MLP(
             32 * 16 * 16,

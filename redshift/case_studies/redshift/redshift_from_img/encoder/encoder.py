@@ -1,14 +1,12 @@
-import torch
-
-from bliss.catalog import TileCatalog
-from bliss.encoder.encoder import Encoder
-from hydra import compose, initialize
 import os
 import pickle
 from pathlib import Path
 
 import hydra
 import torch
+from bliss.catalog import TileCatalog
+from bliss.encoder.encoder import Encoder
+from hydra import compose, initialize
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
@@ -23,6 +21,7 @@ def get_best_ckpt(ckpt_dir: str):
     else:
         return None
     raise FileExistsError("No ckpt files found in the directory")
+
 
 class RedshiftsEncoder(Encoder):
     def __init__(
@@ -132,7 +131,7 @@ class RedshiftsEncoder(Encoder):
         #         bliss_discrete_grid_output_path = output_dir / "discrete_grid_metrics_{}.pkl".format(self.current_epoch)
 
         #         # compute metrics -- discrete version
-                
+
         #         test_loader = dataset.test_dataloader()
         #         for batch_idx, batch in tqdm(enumerate(test_loader), total=len(test_loader)):
         #             batch["images"] = batch["images"].to(device)
@@ -146,8 +145,6 @@ class RedshiftsEncoder(Encoder):
         #             pickle.dump(bliss_mode_out_dict, outp, pickle.HIGHEST_PROTOCOL)
         #         with open(bliss_discrete_grid_output_path, "wb") as outp:  # Overwrites any existing file.
         #             pickle.dump(bliss_discrete_out_dict, outp, pickle.HIGHEST_PROTOCOL)
-
-            
 
     def get_features_and_parameters(self, batch):
         batch = (
@@ -173,4 +170,6 @@ class RedshiftsEncoder(Encoder):
 
     def discrete_sample(self, batch, use_mode=True, risk_type=None):
         _, x_cat_marginal = self.get_features_and_parameters(batch)
-        return self.var_dist.discrete_sample(x_cat_marginal, use_mode=use_mode, risk_type=risk_type)
+        return self.var_dist.discrete_sample(
+            x_cat_marginal, use_mode=use_mode, risk_type=risk_type
+        )

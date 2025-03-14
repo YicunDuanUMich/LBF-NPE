@@ -40,11 +40,14 @@ class ClaheNormalizer(torch.nn.Module):
         padding4d = (self.padding, self.padding, self.padding, self.padding)
         pad_images = torch.nn.functional.pad(images4d, pad=padding4d, mode="reflect")
         # Unfold image, compute means
-        f = torch.nn.Unfold(kernel_size=(self.kernel_size, self.kernel_size), padding=0, stride=1)
+        f = torch.nn.Unfold(
+            kernel_size=(self.kernel_size, self.kernel_size), padding=0, stride=1
+        )
         out = f(pad_images)
         reshape_val = int(out.shape[1] / orig_shape[1])
         out = torch.reshape(
-            out, (orig_shape[0], orig_shape[1], reshape_val, orig_shape[2], orig_shape[3])
+            out,
+            (orig_shape[0], orig_shape[1], reshape_val, orig_shape[2], orig_shape[3]),
         )
         # Compute residuals
         res_img = images4d - torch.mean(out, dim=2)
@@ -53,7 +56,8 @@ class ClaheNormalizer(torch.nn.Module):
         # Unfold squared residuals
         sqr_res = f(pad_res_img**2)
         reshape_sqr_res = torch.reshape(
-            sqr_res, (orig_shape[0], orig_shape[1], reshape_val, orig_shape[2], orig_shape[3])
+            sqr_res,
+            (orig_shape[0], orig_shape[1], reshape_val, orig_shape[2], orig_shape[3]),
         )
         # Find rolling std
         stdev = torch.sqrt(torch.mean(reshape_sqr_res, dim=2))
@@ -99,4 +103,6 @@ class NullNormalizer(torch.nn.Module):
         return 1
 
     def get_input_tensor(self, batch):
-        return rearrange((batch["images"] + 0.5).clamp(1e-6) * 100, "b bands h w -> b bands 1 h w")
+        return rearrange(
+            (batch["images"] + 0.5).clamp(1e-6) * 100, "b bands h w -> b bands 1 h w"
+        )

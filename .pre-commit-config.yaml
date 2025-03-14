@@ -17,8 +17,8 @@ repos:
     # -   id: end-of-file-fixer
     -   id: check-yaml
     -   id: check-added-large-files
-    -   id: flake8
-        args: ['--ignore=E402,E501,W503,E203,F401,W605,C901']
+    # -   id: flake8
+    #     args: ['--ignore=E402,E501,W503,E203,F401,W605,C901']
 
 
 

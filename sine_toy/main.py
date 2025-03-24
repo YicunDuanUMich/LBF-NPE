@@ -46,7 +46,7 @@ def main(cfg):
     cfg.method = "mdn"
     step_fn, key, model, my_spline, optimizer, opt_state, device, kwargs = setup(cfg)
     losses = []
-    for i in range(10000):
+    for i in range(100000):
         key, model, my_spline, optimizer, opt_state, device, loss, theta, y = step_fn(
             key, model, my_spline, optimizer, opt_state, device
         )

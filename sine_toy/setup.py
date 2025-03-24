@@ -59,11 +59,13 @@ def vmap_gradient_computation_mdn(model, theta, y, my_spline):
     mus = params[..., :n_comp]
     sigmas = jnp.exp(params[..., n_comp : 2 * n_comp])
     pis = jax.nn.softmax(params[..., 2 * n_comp :])
+    # jax.debug.print("{}", mus)
 
     mixing_dist = dist.Categorical(probs=pis)
     component_dist = dist.Normal(loc=mus, scale=sigmas)
     mixture = dist.MixtureSameFamily(mixing_dist, component_dist)
-    return -1 * mixture.log_prob(theta).mean()
+    # jax.debug.breakpoint()
+    return -1 * mixture.log_prob(theta.reshape(-1)).mean()
 
 
 @eqx.filter_jit

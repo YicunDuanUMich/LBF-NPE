@@ -1,5 +1,6 @@
 import math
 import os
+from functools import partial
 
 import equinox as eqx
 import hydra
@@ -85,10 +86,14 @@ def make_step(model, theta, y, my_spline, optimizer, opt_state, method="bspline"
     return model, opt_state, loss_value
 
 
-def step_method():
+@eqx.filter_jit
+def step_method(key, model, my_spline, optimizer, opt_state, device, method):
     theta, y = generate(32)
-    model, opt_state, loss = make_step(model, theta, y, my_spline, optimizer, opt_state)
-    return loss, theta, y, model, opt_state
+    model, opt_state, loss = make_step(
+        model, theta, y, my_spline, optimizer, opt_state, method
+    )
+    key = jr.split(key)[0]
+    return key, model, my_spline, optimizer, opt_state, device, loss, theta, y
 
 
 def setup(cfg: DictConfig):
@@ -98,14 +103,13 @@ def setup(cfg: DictConfig):
     key, model_key = jax.random.split(key)
     method = cfg.method
     lr = cfg.lr
+    min_val = 0.0
+    max_val = 2 * math.pi
+    n_grid_points = cfg.n_grid_points
 
     if method == "bspline":
-        min_val = 0.0
-        max_val = 2 * math.pi
-        nknots = 10
+        nknots = cfg.n_knots
         degree = 3
-        n_grid_points = 100
-
         layers = [1, 128, 128, nknots]
         model = MLP(layers, model_key)
 
@@ -126,4 +130,16 @@ def setup(cfg: DictConfig):
 
     optimizer = optax.adabelief(lr)
     opt_state = optimizer.init(eqx.filter(model, eqx.is_inexact_array))
-    return key, model, my_spline, optimizer, opt_state, device
+
+    if method == "bspline":
+        step_fn = partial(step_method, method="bspline")
+    elif method == "mdn":
+        step_fn = partial(step_method, method="mdn")
+
+    kwargs = {
+        "min_val": min_val,
+        "max_val": max_val,
+        "n_grid_points": n_grid_points,
+        "method": method,
+    }
+    return step_fn, key, model, my_spline, optimizer, opt_state, device, kwargs

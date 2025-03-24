@@ -1,0 +1,8 @@
+seed: 123
+device: cuda:6
+min_val: -1
+max_val: 1
+n_grid_points: 200
+nknots: 40
+degree: 3
+method: bspline

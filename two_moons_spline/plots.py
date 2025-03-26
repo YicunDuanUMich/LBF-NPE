@@ -88,10 +88,11 @@ def plot_point_mdn(
     min_val,
     max_val,
     n_grid_points,
+    **kwargs
 ):
     theta_grid = jnp.linspace(min_val, max_val, n_grid_points)
     params1 = jax.vmap(model_dim1)(true_x)
-    params2 = jax.vmap(model_dim1)(true_x)
+    params2 = jax.vmap(model_dim2)(true_x)
     n_comp = params1.shape[-1] // 3
     mus1 = params1[..., :n_comp]
     sigmas1 = jnp.exp(params1[..., n_comp : 2 * n_comp])

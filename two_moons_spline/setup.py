@@ -269,7 +269,7 @@ def setup(cfg):
         )
 
     elif method == "mdn":
-        layers = [2, 512, 512, 512, 3 * nknots]
+        layers = [2, 512, 512, 512, 3 * 2]
         model_dim1 = MLP(layers, model1_key)
         model_dim2 = MLP(layers, model2_key)
 

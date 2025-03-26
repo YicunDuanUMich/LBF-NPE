@@ -1,3 +1,6 @@
+import os
+
+os.environ["CUDA_VISIBLE_DEVICES"] = "6"  #
 import sys
 
 import einops
@@ -30,7 +33,7 @@ import matplotlib.pyplot as plt
 import optax
 from hydra import compose, initialize
 from network import MLP, DeepDenseResidualNN, DenseResidualNN, UNet
-from plots import plot_point
+from plots import plot_point, plot_point_mdn
 from scipy.interpolate import BSpline as ScipyBSpline
 from setup import setup
 
@@ -89,7 +92,7 @@ def main(cfg):
             print(f"Step {i}, Loss: {loss1+loss2}")
 
     for j in range(10):
-        plot_point(j, theta, y, my_spline, model_dim1, model_dim2, **kwargs)
+        plot_point_mdn(j, theta, y, my_spline, model_dim1, model_dim2, **kwargs)
         plt.show()
 
     # # Example

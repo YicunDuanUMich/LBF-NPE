@@ -59,9 +59,10 @@ def seed_everything(seed: int):
 
 @hydra.main(version_base=None, config_path=".", config_name="two_moons_spline")
 def main(cfg):
-    # with initialize(version_base=None, config_path="."):
-    #     cfg = compose(config_name="two_moons_spline")
+    with initialize(version_base=None, config_path="."):
+        cfg = compose(config_name="two_moons_spline")
     cfg.method = "mdn"
+    cfg.seed = 789
     seed_everything(cfg.seed)
     (
         step_fn,

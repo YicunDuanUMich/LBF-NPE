@@ -212,6 +212,7 @@ def step_method(
     method,
 ):
     theta, y = generate_data_favi(32, True)
+    # jax.debug.breakpoint()
     model_dim1, model_dim2, opt_state_dim1, opt_state_dim2, loss1, loss2 = make_step(
         model_dim1,
         model_dim2,
@@ -244,7 +245,6 @@ def step_method(
 def setup(cfg):
     seed = cfg.seed
     device = cfg.device
-
     key = jr.key(seed)
     key, model1_key, model2_key = jax.random.split(key, 3)
 

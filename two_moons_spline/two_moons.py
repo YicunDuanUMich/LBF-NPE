@@ -41,11 +41,28 @@ from splinex.splinex import BSpline, DeclanBSpline
 from splinex.splinex.utils import clamp_ctrls, compute_knots
 
 
+def seed_everything(seed: int):
+    import os
+    import random
+
+    import numpy as np
+    import torch
+
+    random.seed(seed)
+    os.environ["PYTHONHASHSEED"] = str(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed(seed)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = True
+
+
 @hydra.main(version_base=None, config_path=".", config_name="two_moons_spline")
 def main(cfg):
-    with initialize(version_base=None, config_path="."):
-        cfg = compose(config_name="two_moons_spline")
+    # with initialize(version_base=None, config_path="."):
+    #     cfg = compose(config_name="two_moons_spline")
     cfg.method = "mdn"
+    seed_everything(cfg.seed)
     (
         step_fn,
         key,

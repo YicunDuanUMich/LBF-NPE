@@ -125,11 +125,15 @@ def vmap_gradient_computation_mdn(model, theta, y):
     pis = pis.reshape(-1, n_comp)
 
     # jax.debug.breakpoint()
-    pis = einops.rearrange(pis, "b n_comp -> (b n_comp)")
-    mus = einops.rearrange(mus, "b n_comp d -> (b n_comp) d")
-    log_sigmas = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
-    sigmas = jnp.clip(jnp.exp(log_sigmas), min=1e-6, max=1e6)
-    cov_matrices = jax.vmap(lambda x: jnp.diag(x))(sigmas)
+    # pis = einops.rearrange(pis, "b n_comp -> (b n_comp)")
+    # mus = einops.rearrange(mus, "b n_comp d -> (b n_comp) d")
+    # log_sigmas = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
+    # sigmas = jnp.clip(jnp.exp(sigmas), min=1e-6, max=1e6)
+    reshaped = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
+    cov_matrices = jax.vmap(lambda x: jnp.diag(x))(reshaped)
+    cov_matrices = einops.rearrange(
+        cov_matrices, "(b n_comp) d1 d2 -> b n_comp d1 d2", n_comp=n_comp
+    )
 
     mixing_dist = dist.Categorical(probs=pis)
     component_dist = dist.MultivariateNormal(loc=mus, scale_tril=cov_matrices)
@@ -235,7 +239,7 @@ def setup(cfg):
     kwargs = {
         "n_grid_points": n_pts,
         "method": method,
-        "break": breaks,
+        "breaks": breaks,
     }
 
     return (step_fn, key, model, optimizer, opt_state, kwargs)

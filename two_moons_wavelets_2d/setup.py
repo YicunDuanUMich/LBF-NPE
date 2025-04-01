@@ -1,7 +1,7 @@
 import os
 
-os.environ["CUDA_VISIBLE_DEVICES"] = "2"
-import functools
+os.environ["JAX_DEBUG"] = "1"
+os.environ["CUDA_VISIBLE_DEVICES"] = "4"
 import math
 import sys
 
@@ -10,25 +10,13 @@ import hydra
 import jax
 import jax.numpy as jnp
 import jaxwt
-import matplotlib.pyplot as plt
-import numpy as np
 import torch
 import torch.distributions as D
-import torch.nn as nn
-import torch.nn.functional as F
-import torch.optim as optim
-from scipy.interpolate import BSpline
-from torch.distributions import (
-    LogisticNormal,
-    MultivariateNormal,
-    Normal,
-    RelaxedOneHotCategorical,
-)
-from torch.distributions.multinomial import Multinomial
 
-sys.path.append("../../")
+sys.path.append("../")
 import itertools
 import math
+from functools import partial
 from math import prod
 
 import equinox as eqx
@@ -106,12 +94,12 @@ def one_hot_nearest_index(grid: jnp.ndarray, values: jnp.ndarray) -> jnp.ndarray
 
 
 @eqx.filter_jit
-def vmap_gradient_computation(n_pts, model, theta, y, key):
+def vmap_gradient_computation(model, theta, y, breaks, key, n_pts):
     dummy_grid = jnp.linspace(-1, 1, n_pts)
     # to_vmap = functools.partial(model.__call__, key=key)
     # coeffs = jax.vmap(to_vmap)(y)
     coeffs = jax.vmap(model)(y)
-    split = chunk_array(coeffs)
+    split = chunk_array(coeffs, breaks)
     recon = jaxwt.waverec2(split, "haar")
     exped = jnp.exp(recon)
 
@@ -126,33 +114,45 @@ def vmap_gradient_computation(n_pts, model, theta, y, key):
 
 
 @eqx.filter_jit
-def vmap_gradient_computation_mdn(n_pts, model, theta, y, key):
+def vmap_gradient_computation_mdn(model, theta, y):
     params = jax.vmap(model)(y)
     n_comp = params.shape[-1] // 5
-    mus = params[..., :n_comp]
-    sigmas = jnp.exp(params[..., n_comp : 2 * n_comp])
-    pis = jax.nn.softmax(params[..., 2 * n_comp :])
+    mus = params[..., : 2 * n_comp]
+    sigmas = jnp.exp(params[..., 2 * n_comp : 4 * n_comp])
+    pis = jax.nn.softmax(params[..., 4 * n_comp :])
+    mus = mus.reshape(-1, n_comp, 2)
+    sigmas = sigmas.reshape(-1, n_comp, 2)
+    pis = pis.reshape(-1, n_comp)
+
+    # jax.debug.breakpoint()
+    pis = einops.rearrange(pis, "b n_comp -> (b n_comp)")
+    mus = einops.rearrange(mus, "b n_comp d -> (b n_comp) d")
+    log_sigmas = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
+    sigmas = jnp.clip(jnp.exp(log_sigmas), min=1e-6, max=1e6)
+    cov_matrices = jax.vmap(lambda x: jnp.diag(x))(sigmas)
 
     mixing_dist = dist.Categorical(probs=pis)
-    component_dist = dist.Normal(loc=mus, scale=sigmas)
+    component_dist = dist.MultivariateNormal(loc=mus, scale_tril=cov_matrices)
     mixture = dist.MixtureSameFamily(mixing_dist, component_dist)
-    eval_pts = theta[:, 0].reshape(-1)
+    eval_pts = theta
     # jax.debug.breakpoint()
     return -1 * mixture.log_prob(eval_pts).mean()
 
 
 @eqx.filter_jit
-def make_step(model, theta, y, optimizer, opt_state, key, method="wavelet"):
+def make_step(
+    model, theta, y, optimizer, opt_state, key, method="wavelet", breaks=None, n_pts=20
+):
     if method == "wavelet":
         loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation)(
-            model, theta, y, key
+            model, theta, y, breaks, key, n_pts
         )
     elif method == "mdn":
         loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation_mdn)(
             model, theta, y
         )
     else:
-        raise ValueError
+        raise ValueError("Invalid method. Choose 'wavelet' or 'mdn'.")
 
     updates, opt_state = optimizer.update(
         grads, opt_state, eqx.filter(model, eqx.is_array)
@@ -160,6 +160,25 @@ def make_step(model, theta, y, optimizer, opt_state, key, method="wavelet"):
     model = eqx.apply_updates(model, updates)
     key = jr.split(key)[0]
     return model, opt_state, loss_value, key
+
+
+def step_method(
+    key, model, optimizer, opt_state, method="wavelet", breaks=None, n_pts=20
+):
+    theta, y = generate_data_favi(32, True)
+    model, opt_state, loss, key = make_step(
+        model, theta, y, optimizer, opt_state, key, method, breaks, n_pts
+    )
+    key = jr.split(key)[0]
+    return (
+        key,
+        model,
+        optimizer,
+        opt_state,
+        loss,
+        theta,
+        y,
+    )
 
 
 @eqx.filter_jit
@@ -176,8 +195,8 @@ def chunk_array(arr, breaks):
 
 def setup(cfg):
     seed = cfg.seed
-    device = "cuda:0"
-
+    # device = "cuda:0"
+    method = cfg.method
     key = jr.key(seed)
     key, model_key = jax.random.split(key, 2)
 
@@ -208,3 +227,15 @@ def setup(cfg):
 
     optimizer = optax.adamw(1e-4)
     opt_state = optimizer.init(eqx.filter(model, eqx.is_inexact_array))
+    if method == "wavelet":
+        step_fn = partial(step_method, method="wavelet", breaks=breaks, n_pts=n_pts)
+    elif method == "mdn":
+        step_fn = partial(step_method, method="mdn", breaks=breaks, n_pts=n_pts)
+
+    kwargs = {
+        "n_grid_points": n_pts,
+        "method": method,
+        "break": breaks,
+    }
+
+    return (step_fn, key, model, optimizer, opt_state, kwargs)

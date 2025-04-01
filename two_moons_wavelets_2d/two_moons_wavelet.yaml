@@ -1,6 +1,8 @@
 seed: 123
 device: 'cuda:0'
 interval_partition_size: 50
+model: 'mlp'
+method: 'mdn'
 
 unet:
   _target_: network.Unet

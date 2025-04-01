@@ -1,0 +1,210 @@
+import os
+
+os.environ["CUDA_VISIBLE_DEVICES"] = "2"
+import functools
+import math
+import sys
+
+import einops
+import hydra
+import jax
+import jax.numpy as jnp
+import jaxwt
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+import torch.distributions as D
+import torch.nn as nn
+import torch.nn.functional as F
+import torch.optim as optim
+from scipy.interpolate import BSpline
+from torch.distributions import (
+    LogisticNormal,
+    MultivariateNormal,
+    Normal,
+    RelaxedOneHotCategorical,
+)
+from torch.distributions.multinomial import Multinomial
+
+sys.path.append("../../")
+import itertools
+import math
+from math import prod
+
+import equinox as eqx
+import jax
+import jax.numpy as jnp
+import jax.random as jr
+import jaxwt
+import matplotlib.pyplot as plt
+import optax
+from network import MLP, UNet
+from numpyro import distributions as dist
+from pywt import wavedec, waverec
+
+
+def get_p(r, a):
+    one = r * torch.cos(a) + 0.25
+    two = r * torch.sin(a)
+    return torch.stack([one, two])
+
+
+def get_x(r, a, theta):
+    p_val = get_p(r, a)
+    new1 = -1 * torch.sum(theta, -1).abs() / math.sqrt(2)
+    new2 = (-1 * theta[..., 0] + theta[..., 1]) / math.sqrt(2)
+    new = torch.stack([new1, new2])
+    return (p_val + new).T
+
+
+def generate_data(n_pts, return_theta=False):
+    prior = D.Uniform(torch.tensor([-1.0, -1.0]), torch.tensor([1.0, 1.0]))
+    a_dist = D.Uniform(-math.pi / 2, math.pi / 2)
+    r_dist = D.Normal(0.1, 0.01)
+
+    theta, a, r = (
+        prior.sample((n_pts,)),
+        a_dist.sample((n_pts,)),
+        r_dist.sample((n_pts,)),
+    )
+    x = get_x(r, a, theta)
+    if return_theta:
+        return theta, x
+    else:
+        return x
+
+
+def generate_data_favi(n_pts, return_theta=False, **kwargs):
+    kwargs["device"] = "cpu"
+    prior = D.Uniform(torch.tensor([-1.0, -1.0]), torch.tensor([1.0, 1.0]))
+    a_dist = D.Uniform(-math.pi / 2, math.pi / 2)
+    r_dist = D.Normal(0.1, 0.01)
+
+    theta, a, r = (
+        prior.sample((n_pts,)),
+        a_dist.sample((n_pts,)),
+        r_dist.sample((n_pts,)),
+    )
+    x = get_x(r, a, theta)
+    theta = theta.to(kwargs["device"])
+    x = x.to(kwargs["device"])
+    if return_theta:
+        x = einops.repeat(x, "b d -> b 1 r d", r=2)
+        return jnp.array(theta), jnp.array(x)
+    else:
+        return x
+
+
+@eqx.filter_jit
+def one_hot_nearest_index(grid: jnp.ndarray, values: jnp.ndarray) -> jnp.ndarray:
+    diff = jnp.abs(grid[:, None] - values[None, :])  # (len(grid), len(values))
+    closest_indices = jnp.argmin(diff, axis=0)  # Shape: (len(values),)
+    one_hot = jax.nn.one_hot(
+        closest_indices, grid.shape[0]
+    )  # Shape: (len(values), len(grid))
+    return one_hot
+
+
+@eqx.filter_jit
+def vmap_gradient_computation(n_pts, model, theta, y, key):
+    dummy_grid = jnp.linspace(-1, 1, n_pts)
+    # to_vmap = functools.partial(model.__call__, key=key)
+    # coeffs = jax.vmap(to_vmap)(y)
+    coeffs = jax.vmap(model)(y)
+    split = chunk_array(coeffs)
+    recon = jaxwt.waverec2(split, "haar")
+    exped = jnp.exp(recon)
+
+    integrated_temp = jnp.trapezoid(exped, dummy_grid, axis=-1)
+    integrals = jax.numpy.trapezoid(integrated_temp, dummy_grid, axis=-1)
+
+    one_hotted1 = one_hot_nearest_index(dummy_grid, theta[:, 0].reshape(-1))
+    one_hotted2 = one_hot_nearest_index(dummy_grid, theta[:, 1].reshape(-1))
+    one_hot_matrix_batch = jnp.einsum("bi,bj->bij", one_hotted1, one_hotted2)
+    nums = jnp.multiply(recon, one_hot_matrix_batch).sum(axis=(-1, -2))
+    return (-1 * nums + jnp.log(integrals)).mean()
+
+
+@eqx.filter_jit
+def vmap_gradient_computation_mdn(n_pts, model, theta, y, key):
+    params = jax.vmap(model)(y)
+    n_comp = params.shape[-1] // 5
+    mus = params[..., :n_comp]
+    sigmas = jnp.exp(params[..., n_comp : 2 * n_comp])
+    pis = jax.nn.softmax(params[..., 2 * n_comp :])
+
+    mixing_dist = dist.Categorical(probs=pis)
+    component_dist = dist.Normal(loc=mus, scale=sigmas)
+    mixture = dist.MixtureSameFamily(mixing_dist, component_dist)
+    eval_pts = theta[:, 0].reshape(-1)
+    # jax.debug.breakpoint()
+    return -1 * mixture.log_prob(eval_pts).mean()
+
+
+@eqx.filter_jit
+def make_step(model, theta, y, optimizer, opt_state, key, method="wavelet"):
+    if method == "wavelet":
+        loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation)(
+            model, theta, y, key
+        )
+    elif method == "mdn":
+        loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation_mdn)(
+            model, theta, y
+        )
+    else:
+        raise ValueError
+
+    updates, opt_state = optimizer.update(
+        grads, opt_state, eqx.filter(model, eqx.is_array)
+    )
+    model = eqx.apply_updates(model, updates)
+    key = jr.split(key)[0]
+    return model, opt_state, loss_value, key
+
+
+@eqx.filter_jit
+def chunk_array(arr, breaks):
+    splitter = breaks[:-1]
+    split_up = jnp.split(arr, splitter, axis=-1)
+    res = []
+    for i in range(4):
+        slen = int(math.sqrt(split_up[i].shape[-1]))
+        res.append(split_up[i].reshape(-1, slen, slen))
+    to_return = [res[0], (res[1], res[2], res[3])]
+    return to_return
+
+
+def setup(cfg):
+    seed = cfg.seed
+    device = "cuda:0"
+
+    key = jr.key(seed)
+    key, model_key = jax.random.split(key, 2)
+
+    # Compute output dimension.
+    n_pts = cfg.interval_partition_size
+    eval_pts = jax.random.uniform(key, shape=(1, n_pts, n_pts))
+    dummy_coeffs = jaxwt.wavedec2(eval_pts, "haar", level=1)
+    shapes = []
+    for x in dummy_coeffs:
+        if isinstance(x, tuple):
+            for y in x:
+                shapes.append(y.shape)
+        else:
+            shapes.append(x.shape)
+    prods = [prod(x) for x in shapes]
+    breaks = list(itertools.accumulate(prods))
+    total = sum(prods)
+
+    out_dim = total
+    if cfg.model == "unet":
+        unet_dict = cfg.unet
+        unet_dict[key] = model_key
+        model = hydra.utils.instantiate(unet_dict)
+    else:
+        layer_sizes = cfg.mlp.layer_sizes
+        layer_sizes.append(out_dim)
+        model = MLP(layer_sizes, key=model_key)
+
+    optimizer = optax.adamw(1e-4)
+    opt_state = optimizer.init(eqx.filter(model, eqx.is_inexact_array))

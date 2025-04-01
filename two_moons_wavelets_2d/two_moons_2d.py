@@ -31,181 +31,25 @@ import math
 from math import prod
 
 import equinox as eqx
+import hydra
 import jax
 import jax.numpy as jnp
 import jax.random as jr
 import jaxwt
 import matplotlib.pyplot as plt
 import optax
+from hydra import compose, initialize
 from network import MLP, UNet
 from pywt import wavedec, waverec
+from setup import setup
 
 
-def get_p(r, a):
-    one = r * torch.cos(a) + 0.25
-    two = r * torch.sin(a)
-    return torch.stack([one, two])
-
-
-def get_x(r, a, theta):
-    p_val = get_p(r, a)
-    new1 = -1 * torch.sum(theta, -1).abs() / math.sqrt(2)
-    new2 = (-1 * theta[..., 0] + theta[..., 1]) / math.sqrt(2)
-    new = torch.stack([new1, new2])
-    return (p_val + new).T
-
-
-def generate_data(n_pts, return_theta=False):
-    prior = D.Uniform(torch.tensor([-1.0, -1.0]), torch.tensor([1.0, 1.0]))
-    a_dist = D.Uniform(-math.pi / 2, math.pi / 2)
-    r_dist = D.Normal(0.1, 0.01)
-
-    theta, a, r = (
-        prior.sample((n_pts,)),
-        a_dist.sample((n_pts,)),
-        r_dist.sample((n_pts,)),
-    )
-    x = get_x(r, a, theta)
-    if return_theta:
-        return theta, x
-    else:
-        return x
-
-
-def generate_data_favi(n_pts, return_theta=False, **kwargs):
-    kwargs["device"] = "cpu"
-    prior = D.Uniform(torch.tensor([-1.0, -1.0]), torch.tensor([1.0, 1.0]))
-    a_dist = D.Uniform(-math.pi / 2, math.pi / 2)
-    r_dist = D.Normal(0.1, 0.01)
-
-    theta, a, r = (
-        prior.sample((n_pts,)),
-        a_dist.sample((n_pts,)),
-        r_dist.sample((n_pts,)),
-    )
-    x = get_x(r, a, theta)
-    theta = theta.to(kwargs["device"])
-    x = x.to(kwargs["device"])
-    if return_theta:
-        x = einops.repeat(x, "b d -> b 1 r d", r=2)
-        return jnp.array(theta), jnp.array(x)
-    else:
-        return x
-
-
-n_pts = 20
-key = jax.random.PRNGKey(0)
-eval_pts = jax.random.uniform(key, shape=(1, n_pts, n_pts))
-dummy_coeffs = jaxwt.wavedec2(eval_pts, "haar", level=1)
-back = jaxwt.waverec2(dummy_coeffs, "haar")
-shapes = []
-for x in dummy_coeffs:
-    if isinstance(x, tuple):
-        for y in x:
-            shapes.append(y.shape)
-    else:
-        shapes.append(x.shape)
-prods = [prod(x) for x in shapes]
-breaks = list(itertools.accumulate(prods))
-total = sum(prods)
-
-
-@eqx.filter_jit
-def chunk_array(arr):
-    # split_up = jnp.split(arr, [625, 1250, 1875, 2500, 5000, 7500], axis=-1)
-    # res = []
-    # for i in range(7):
-    #     if i <= 3:
-    #         res.append(split_up[i].reshape(-1,25,25))
-    #     else:
-    #         res.append(split_up[i].reshape(-1,50,50))
-    # to_return = [res[0], (res[1], res[2], res[3]), (res[4], res[5], res[6])]
-    # return to_return
-
-    split_up = jnp.split(arr, [100, 200, 300], axis=-1)
-    res = []
-    for i in range(4):
-        res.append(split_up[i].reshape(-1, 10, 10))
-    to_return = [res[0], (res[1], res[2], res[3])]
-    return to_return
-
-
-@eqx.filter_jit
-def one_hot_nearest_index(grid: jnp.ndarray, values: jnp.ndarray) -> jnp.ndarray:
-    diff = jnp.abs(grid[:, None] - values[None, :])  # (len(grid), len(values))
-    closest_indices = jnp.argmin(diff, axis=0)  # Shape: (len(values),)
-    one_hot = jax.nn.one_hot(
-        closest_indices, grid.shape[0]
-    )  # Shape: (len(values), len(grid))
-    return one_hot
-
-
-@eqx.filter_jit
-def vmap_gradient_computation(model, theta, y, key):
-    dummy_grid = jnp.linspace(-1, 1, n_pts)
-    # to_vmap = functools.partial(model.__call__, key=key)
-    # coeffs = jax.vmap(to_vmap)(y)
-    coeffs = jax.vmap(model)(y)
-    split = chunk_array(coeffs)
-    recon = jaxwt.waverec2(split, "haar")
-    exped = jnp.exp(recon)
-
-    integrated_temp = jnp.trapezoid(exped, dummy_grid, axis=-1)
-    integrals = jax.numpy.trapezoid(integrated_temp, dummy_grid, axis=-1)
-
-    one_hotted1 = one_hot_nearest_index(dummy_grid, theta[:, 0].reshape(-1))
-    one_hotted2 = one_hot_nearest_index(dummy_grid, theta[:, 1].reshape(-1))
-    one_hot_matrix_batch = jnp.einsum("bi,bj->bij", one_hotted1, one_hotted2)
-    nums = jnp.multiply(recon, one_hot_matrix_batch).sum(axis=(-1, -2))
-    return (-1 * nums + jnp.log(integrals)).mean()
-
-
-@eqx.filter_jit
-def make_step(model, theta, y, optimizer, opt_state, key):
-    loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation)(
-        model, theta, y, key
-    )
-    updates, opt_state = optimizer.update(
-        grads, opt_state, eqx.filter(model, eqx.is_array)
-    )
-    model = eqx.apply_updates(model, updates)
-    key = jr.split(key)[0]
-    return model, opt_state, loss_value, key
-
-
-# @hydra.main(version_base=None, config_path="conf", config_name="mnist")
+@hydra.main(version_base=None, config_path=".", config_name="two_moons_wavelet")
 def main():
-    seed = 456
-    device = "cuda"
+    with initialize(config_path="."):
+        cfg = compose(config_name="two_moons_wavelet")
 
-    key = jr.key(seed)
-    key, model_key = jax.random.split(key, 2)
-
-    data_shape = (1, 2, 2)
-    is_biggan = False
-    dim_mults = [1, 1, 1]
-    hidden_size = 32
-    out_dim = 400
-    heads = 4
-    dim_head = 64
-    dropout_rate = 0.3
-    num_res_blocks = 2
-    attn_resolutions = [4, 8, 16]
-    final_activation = None
-
-    # model = UNet(data_shape, is_biggan, dim_mults, hidden_size, out_dim, heads, dim_head, dropout_rate, num_res_blocks, attn_resolutions,key=model_key)
-    model = MLP([4, 512, 512, out_dim], key=model_key)
-    # theta, y = generate_data_favi(32, True)
-    # test = y[0]
-    # out = model(test, key=key)
-
-    # return
-
-    # layers = [2, 512, 512, 512, nknots]
-    # model = MLP(layers, model1_key)
-    optimizer = optax.adamw(1e-4)
-    opt_state = optimizer.init(eqx.filter(model, eqx.is_inexact_array))
-
+    out = setup(cfg)
     losses = []
     for i in range(100000):
         theta, y = generate_data_favi(32, True)

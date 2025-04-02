@@ -18,7 +18,7 @@ def log_post(x, theta):
     assert (
         theta.shape[1] == 2
     ), "not yet implemented for evaluation on multiple points at once"
-    squared = torch.sum(torch.square(theta), dim=-1)
+    squared = torch.abs(theta[:, 0] - theta[:, 1])
     sigma = 0.1
     res = D.Normal(x, sigma).log_prob(squared)
     return res

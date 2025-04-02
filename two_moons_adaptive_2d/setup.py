@@ -15,6 +15,7 @@ import torch
 import torch.distributions as D
 
 sys.path.append("../")
+import functools
 import itertools
 import math
 from functools import partial
@@ -102,9 +103,11 @@ def vmap_gradient_computation(
 
     # Compute the integral first
     eval_pts = einops.repeat(eval_pts, "b d -> b 1 r d", r=2)
-    bvec = jax.vmap(suff_model)(eval_pts)
+    to_vmap = functools.partial(suff_model.__call__, key=key)
+    bvec = jax.vmap(to_vmap)(eval_pts)
     # bvec = jnp.clip(bvec, min=0.0, max=1e4)
-    coeffs = jax.vmap(model)(y)
+    to_vmap2 = functools.partial(model.__call__, key=key)
+    coeffs = jax.vmap(to_vmap2)(y)
     dotted = coeffs @ bvec.T
     dotted = jnp.clip(dotted, min=-10.0, max=10.0)
     exped = jnp.exp(dotted)
@@ -122,7 +125,9 @@ def vmap_gradient_computation(
     #     print('debug')
     # Compute the dot product next
     theta = einops.repeat(theta, "b d -> b 1 r d", r=2)
-    bvec_true = jax.vmap(suff_model)(theta)
+    to_vmap3 = functools.partial(suff_model.__call__, key=key)
+    bvec_true = jax.vmap(to_vmap3)(theta)
+    # bvec_true = jax.vmap(suff_model)(theta)
     # bvec_true = jnp.clip(bvec_true, min=0.0, max=1e4)
     nums = jnp.sum(bvec_true * coeffs, axis=1)
     nums = jnp.clip(nums, min=-10.0, max=10.0)
@@ -142,9 +147,11 @@ def vmap_suff_gradient_computation(
 
     # Compute the integral first
     eval_pts = einops.repeat(eval_pts, "b d -> b 1 r d", r=2)
-    bvec = jax.vmap(suff_model)(eval_pts)
+    to_vmap = functools.partial(suff_model.__call__, key=key)
+    bvec = jax.vmap(to_vmap)(eval_pts)
     # bvec = jnp.clip(bvec, min=0.0, max=1e4)
-    coeffs = jax.vmap(model)(y)
+    to_vmap2 = functools.partial(model.__call__, key=key)
+    coeffs = jax.vmap(to_vmap2)(y)
     dotted = coeffs @ bvec.T
     dotted = jnp.clip(dotted, min=-10.0, max=10.0)
     exped = jnp.exp(dotted)
@@ -162,7 +169,9 @@ def vmap_suff_gradient_computation(
     #     print('debug')
     # Compute the dot product next
     theta = einops.repeat(theta, "b d -> b 1 r d", r=2)
-    bvec_true = jax.vmap(suff_model)(theta)
+    to_vmap3 = functools.partial(suff_model.__call__, key=key)
+    bvec_true = jax.vmap(to_vmap3)(theta)
+    # bvec_true = jax.vmap(suff_model)(theta)
     # bvec_true = jnp.clip(bvec_true, min=0.0, max=1e4)
     nums = jnp.sum(bvec_true * coeffs, axis=1)
     nums = jnp.clip(nums, min=-10.0, max=10.0)
@@ -427,9 +436,11 @@ def setup(cfg):
 
     # out_dim = total
     if cfg.model == "unet":
+        cfg.unet.out_dim = n_basis_fcns
         unet_dict = cfg.unet
-        unet_dict[key] = model_key1
         model = hydra.utils.instantiate(unet_dict)
+        unet_dict.key = 456
+        suff_model = hydra.utils.instantiate(unet_dict)
     else:
         layer_sizes = cfg.mlp.layer_sizes
         layer_sizes.append(n_basis_fcns)
@@ -442,9 +453,9 @@ def setup(cfg):
     all_vals = jnp.array(all_vals.numpy())
     eval_pts = all_vals
 
-    optimizer = optax.adamw(1e-4)
+    optimizer = optax.adamw(1e-5)
     opt_state = optimizer.init(eqx.filter(model, eqx.is_inexact_array))
-    suff_optimizer = optax.adamw(1e-4)
+    suff_optimizer = optax.adamw(1e-5)
     suff_opt_state = optimizer.init(eqx.filter(suff_model, eqx.is_inexact_array))
     if method == "wavelet":
         step_fn = partial(

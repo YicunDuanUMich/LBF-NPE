@@ -443,6 +443,7 @@ class UNet(eqx.Module):
         *,
         key,
     ):
+        key = jax.random.PRNGKey(key)
         keys = jax.random.split(key, 7)
         del key
 

@@ -1,11 +1,11 @@
 seed: 123
 device: 'cuda:0'
 interval_partition_size: 100
-model: 'mlp'
+model: 'unet'
 method: 'wavelet'
 
 unet:
-  _target_: network.Unet
+  _target_: network.UNet
   data_shape: [1, 2, 2]
   is_biggan: false
   dim_mults:
@@ -22,7 +22,7 @@ unet:
     - 4
     - 8
     - 16
-  final_activation: null
+  key: 123
 
 mlp:
   layer_sizes: [4, 1024, 1024, 1024]

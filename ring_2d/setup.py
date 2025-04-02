@@ -326,8 +326,9 @@ def step_method(
     n_pts=20,
     eval_pts=None,
 ):
-    k = 100
-    for _ in range(k):
+    k1 = 1000
+    k2 = 1000
+    for _ in range(k1):
         theta, y = generate_data_favi(32, True)
 
         model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key = (
@@ -355,7 +356,7 @@ def step_method(
         key = jr.split(key)[0]
         print(f"Step, Loss: {loss_value1+loss_value2}")
 
-    for _ in range(k):
+    for _ in range(k2):
         theta, y = generate_data_favi(32, True)
 
         model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key = (

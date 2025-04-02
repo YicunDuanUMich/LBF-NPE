@@ -68,19 +68,23 @@ def generate_data_favi(n_pts, return_theta=False, **kwargs):
     prior = D.Uniform(0.0, 2 * math.pi)
     theta = prior.sample((n_pts,))
     b = D.Uniform(0.1, 0.5).sample((n_pts,))
-    offset = prior.sample((n_pts,))
     r = b * theta
 
-    obs = r / (theta)
-    sigma = 0.01
-    x = D.Normal(obs, sigma).sample()
-    offset = D.Normal(offset, 1e-3).sample()
+    obs = D.Normal(b, 1e-2).sample()
+    # sigma = 0.01
+    # x = D.Normal(obs, sigma).sample()
     latent = torch.stack([r * torch.cos(theta), r * torch.sin(theta)]).T
-    observed = torch.stack([x, offset]).T
+    # observed = b
     if return_theta:
-        return jnp.array(latent), jnp.array(observed)
+        return (
+            jnp.array(theta),
+            jnp.array(b),
+            jnp.array(r),
+            jnp.array(latent),
+            jnp.array(obs).reshape(-1, 1),
+        )
     else:
-        return x
+        return obs
 
 
 @eqx.filter_jit
@@ -97,7 +101,7 @@ def one_hot_nearest_index(grid: jnp.ndarray, values: jnp.ndarray) -> jnp.ndarray
 def vmap_gradient_computation(
     model, suff_model, theta, y, breaks, key, n_pts, eval_pts=None
 ):
-    dummy_grid = jnp.linspace(-1, 1, n_pts)
+    dummy_grid = jnp.linspace(-3, 3, n_pts)
 
     # Compute the integral first
     # eval_pts = einops.repeat(eval_pts, "b d -> b 1 r d", r=2)
@@ -141,7 +145,7 @@ def vmap_gradient_computation(
 def vmap_suff_gradient_computation(
     suff_model, model, theta, y, breaks, key, n_pts, eval_pts=None
 ):
-    dummy_grid = jnp.linspace(-1, 1, n_pts)
+    dummy_grid = jnp.linspace(-3, 3, n_pts)
 
     # Compute the integral first
     # eval_pts = einops.repeat(eval_pts, "b d -> b 1 r d", r=2)
@@ -334,7 +338,7 @@ def step_method(
     k1 = 1000
     k2 = 1000
     for _ in range(k1):
-        theta, y = generate_data_favi(32, True)
+        true_angle, true_b, true_r, theta, y = generate_data_favi(32, True)
 
         model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key = (
             make_step(
@@ -362,7 +366,7 @@ def step_method(
         print(f"Step, Loss: {loss_value1+loss_value2}")
 
     for _ in range(k2):
-        theta, y = generate_data_favi(32, True)
+        true_angle, true_b, true_r, theta, y = generate_data_favi(32, True)
 
         model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key = (
             make_step_suff(
@@ -448,7 +452,7 @@ def setup(cfg):
         model = MLP(layer_sizes, key=model_key1)
         suff_model = MLP(layer_sizes, key=model_key2)
 
-    dummy_grid = jnp.linspace(-1, 1, n_pts_integral)
+    dummy_grid = jnp.linspace(-3, 3, n_pts_integral)
     vals = torch.tensor(np.array(dummy_grid))
     all_vals = torch.cartesian_prod(vals, vals)
     all_vals = jnp.array(all_vals.numpy())

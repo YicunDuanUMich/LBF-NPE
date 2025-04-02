@@ -30,7 +30,7 @@ mlp:
 
 my_transformer:
   _target_: network.MyTransformer
-  in_dim: 1
+  in_dim: 2
   embedding_dim: 256
   hidden_dim: 256
   num_heads: 4

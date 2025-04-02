@@ -37,39 +37,39 @@ def plot_point(
     key = jax.random.PRNGKey(479853)
     # Compute the integral first
     # eval_pts = einops.repeat(eval_pts, "b d -> b 1 r d", r=2)
-    # to_vmap = functools.partial(suff_model.__call__, key=key)
-    # bvec = jax.vmap(to_vmap)(eval_pts)
-    # # bvec = jnp.clip(bvec, min=0.0, max=1e4)
-    # to_vmap2 = functools.partial(model.__call__, key=key)
-    # coeffs = jax.vmap(to_vmap2)(y)
-    # dotted = coeffs @ bvec.T
-    # dotted = jnp.clip(dotted, min=-10.0, max=10.0)
-    # exped = jnp.exp(dotted)
-    # exped = einops.rearrange(
-    #     exped, "b (dim1 dim2) -> b dim1 dim2", dim1=n_pts, dim2=n_pts
-    # )
+    to_vmap = functools.partial(suff_model.__call__, key=key)
+    bvec = jax.vmap(to_vmap)(eval_pts)
+    # bvec = jnp.clip(bvec, min=0.0, max=1e4)
+    to_vmap2 = functools.partial(model.__call__, key=key)
+    coeffs = jax.vmap(to_vmap2)(y)
+    dotted = coeffs @ bvec.T
+    dotted = jnp.clip(dotted, min=-10.0, max=10.0)
+    exped = jnp.exp(dotted)
+    exped = einops.rearrange(
+        exped, "b (dim1 dim2) -> b dim1 dim2", dim1=n_pts, dim2=n_pts
+    )
 
-    # densities = exped[i]
+    densities = exped[i]
     vals = torch.tensor(np.array(dummy_grid))
     X, Y = torch.meshgrid(vals, vals)
-    # Z = densities.reshape(X.shape)
-    # Z = Z / Z.sum()
-    # sigma = 0.01
-    # smoothed_image = gaussian_filter(Z, sigma=sigma)
+    Z = densities.reshape(X.shape)
+    Z = Z / Z.sum()
+    sigma = 0.01
+    smoothed_image = gaussian_filter(Z, sigma=sigma)
     fig, ax = plt.subplots(nrows=2, ncols=4, figsize=(20, 10))
-    # ax[0, 1].pcolormesh(X.cpu().numpy(), Y.cpu().numpy(), smoothed_image)
+    ax[0, 1].pcolormesh(X.cpu().numpy(), Y.cpu().numpy(), smoothed_image)
 
-    # e1 = densities.sum(-1)
-    # e2 = densities.sum(-2)
-    # ax[0, 0].plot(e2, dummy_grid, c="g")
-    # ax[0, 0].invert_xaxis()
-    # ax[1, 1].plot(dummy_grid, e1, c="g")
-    # ax[1, 1].invert_yaxis()
-    # ax[0, 0].axhline(theta[i][1], c="r")
-    # ax[1, 1].axvline(theta[i][0], c="r")
-    # ax[0, 1].axhline(theta[i][1], c="r")
-    # ax[0, 1].axvline(theta[i][0], c="r")
-    # ax[1, 0].remove()
+    e1 = densities.sum(-1)
+    e2 = densities.sum(-2)
+    ax[0, 0].plot(e2, dummy_grid, c="g")
+    ax[0, 0].invert_xaxis()
+    ax[1, 1].plot(dummy_grid, e1, c="g")
+    ax[1, 1].invert_yaxis()
+    ax[0, 0].axhline(theta[i][1], c="r")
+    ax[1, 1].axvline(theta[i][0], c="r")
+    ax[0, 1].axhline(theta[i][1], c="r")
+    ax[0, 1].axvline(theta[i][0], c="r")
+    ax[1, 0].remove()
 
     eval_pts = torch.cartesian_prod(vals, vals)
     lps = log_post(torch.tensor(np.array(y[i])), eval_pts)

@@ -21,8 +21,10 @@ def log_post(x, latent_grid):
         torch.square(latent_grid[:, 0]) + torch.square(latent_grid[:, 1])
     )
     theta_vals = torch.atan2(latent_grid[:, 0], latent_grid[:, 1]) + math.pi
-    ratios = r_vals / theta_vals
-    sigma = 0.05
+    offset = x[1]
+    x = x[0]
+    ratios = r_vals / (theta_vals)
+    sigma = 0.01
     res = D.Normal(x, sigma).log_prob(ratios)
     return res
 

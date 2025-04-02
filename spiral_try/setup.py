@@ -67,15 +67,18 @@ def generate_data_favi(n_pts, return_theta=False, **kwargs):
     kwargs["device"] = "cpu"
     prior = D.Uniform(0.0, 2 * math.pi)
     theta = prior.sample((n_pts,))
-    b = 0.1
+    b = D.Uniform(0.1, 0.5).sample((n_pts,))
+    offset = prior.sample((n_pts,))
     r = b * theta
 
-    obs = r / theta
-    sigma = 0.05
+    obs = r / (theta)
+    sigma = 0.01
     x = D.Normal(obs, sigma).sample()
+    offset = D.Normal(offset, 1e-3).sample()
     latent = torch.stack([r * torch.cos(theta), r * torch.sin(theta)]).T
+    observed = torch.stack([x, offset]).T
     if return_theta:
-        return jnp.array(latent), jnp.array(x)
+        return jnp.array(latent), jnp.array(observed)
     else:
         return x
 

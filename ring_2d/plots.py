@@ -1,3 +1,4 @@
+import functools
 import math
 
 import einops
@@ -29,12 +30,14 @@ def plot_point(
 ):
     n_pts = n_grid_points
     dummy_grid = jnp.linspace(-1, 1, n_pts)
-
+    key = jax.random.PRNGKey(479853)
     # Compute the integral first
-    eval_pts = einops.repeat(eval_pts, "b d -> b 1 r d", r=2)
-    bvec = jax.vmap(suff_model)(eval_pts)
+    # eval_pts = einops.repeat(eval_pts, "b d -> b 1 r d", r=2)
+    to_vmap = functools.partial(suff_model.__call__, key=key)
+    bvec = jax.vmap(to_vmap)(eval_pts)
     # bvec = jnp.clip(bvec, min=0.0, max=1e4)
-    coeffs = jax.vmap(model)(y)
+    to_vmap2 = functools.partial(model.__call__, key=key)
+    coeffs = jax.vmap(to_vmap2)(y)
     dotted = coeffs @ bvec.T
     dotted = jnp.clip(dotted, min=-10.0, max=10.0)
     exped = jnp.exp(dotted)
@@ -65,7 +68,7 @@ def plot_point(
     ax[1, 0].remove()
 
     eval_pts = torch.cartesian_prod(vals, vals)
-    lps = log_post(torch.tensor(np.array(y[i][0][0][0])), eval_pts)
+    lps = log_post(torch.tensor(np.array(y[i][0])), eval_pts)
     X, Y = torch.meshgrid(vals, vals)
     Z = lps.view(X.shape)
     ax[0, 2].pcolormesh(X.numpy(), Y.numpy(), Z.exp().numpy())

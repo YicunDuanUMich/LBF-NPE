@@ -72,7 +72,8 @@ def generate_data_favi(n_pts, return_theta=False, **kwargs):
     sigma = 0.1
     x = D.Normal(r, sigma).sample()
     if return_theta:
-        x = einops.repeat(x, "b -> b 1 r d", r=2, d=2)
+        # x = einops.repeat(x, "b -> b 1 r d", r=2, d=2)
+        x = einops.rearrange(x, "b -> b 1")
         return jnp.array(theta), jnp.array(x)
     else:
         return x
@@ -95,12 +96,12 @@ def vmap_gradient_computation(
     dummy_grid = jnp.linspace(-1, 1, n_pts)
 
     # Compute the integral first
-    eval_pts = einops.repeat(eval_pts, "b d -> b 1 r d", r=2)
+    # eval_pts = einops.repeat(eval_pts, "b d -> b 1 r d", r=2)
     to_vmap = functools.partial(suff_model.__call__, key=key)
-    bvec = jax.vmap(suff_model)(eval_pts)
+    bvec = jax.vmap(to_vmap)(eval_pts)
     # bvec = jnp.clip(bvec, min=0.0, max=1e4)
     to_vmap2 = functools.partial(model.__call__, key=key)
-    coeffs = jax.vmap(model)(y)
+    coeffs = jax.vmap(to_vmap2)(y)
     dotted = coeffs @ bvec.T
     dotted = jnp.clip(dotted, min=-10.0, max=10.0)
     exped = jnp.exp(dotted)
@@ -117,9 +118,9 @@ def vmap_gradient_computation(
     # if jnp.any(jnp.isinf(jnp.log(integrals))):
     #     print('debug')
     # Compute the dot product next
-    theta = einops.repeat(theta, "b d -> b 1 r d", r=2)
+    # theta = einops.repeat(theta, "b d -> b 1 r d", r=2)
     to_vmap3 = functools.partial(suff_model.__call__, key=key)
-    bvec_true = jax.vmap(suff_model)(theta)
+    bvec_true = jax.vmap(to_vmap3)(theta)
     # bvec_true = jax.vmap(suff_model)(theta)
     # bvec_true = jnp.clip(bvec_true, min=0.0, max=1e4)
     nums = jnp.sum(bvec_true * coeffs, axis=1)
@@ -139,12 +140,12 @@ def vmap_suff_gradient_computation(
     dummy_grid = jnp.linspace(-1, 1, n_pts)
 
     # Compute the integral first
-    eval_pts = einops.repeat(eval_pts, "b d -> b 1 r d", r=2)
+    # eval_pts = einops.repeat(eval_pts, "b d -> b 1 r d", r=2)
     to_vmap = functools.partial(suff_model.__call__, key=key)
-    bvec = jax.vmap(suff_model)(eval_pts)
+    bvec = jax.vmap(to_vmap)(eval_pts)
     # bvec = jnp.clip(bvec, min=0.0, max=1e4)
     to_vmap2 = functools.partial(model.__call__, key=key)
-    coeffs = jax.vmap(model)(y)
+    coeffs = jax.vmap(to_vmap2)(y)
     dotted = coeffs @ bvec.T
     dotted = jnp.clip(dotted, min=-10.0, max=10.0)
     exped = jnp.exp(dotted)
@@ -161,9 +162,9 @@ def vmap_suff_gradient_computation(
     # if jnp.any(jnp.isinf(jnp.log(integrals))):
     #     print('debug')
     # Compute the dot product next
-    theta = einops.repeat(theta, "b d -> b 1 r d", r=2)
+    # theta = einops.repeat(theta, "b d -> b 1 r d", r=2)
     to_vmap3 = functools.partial(suff_model.__call__, key=key)
-    bvec_true = jax.vmap(suff_model)(theta)
+    bvec_true = jax.vmap(to_vmap3)(theta)
     # bvec_true = jax.vmap(suff_model)(theta)
     # bvec_true = jnp.clip(bvec_true, min=0.0, max=1e4)
     nums = jnp.sum(bvec_true * coeffs, axis=1)
@@ -431,9 +432,11 @@ def setup(cfg):
     # out_dim = total
     if cfg.model == "unet":
         cfg.unet.out_dim = n_basis_fcns
-        unet_dict = cfg.unet
+        unet_dict = cfg.my_transformer
+        unet_dict.num_classes = n_basis_fcns
         model = hydra.utils.instantiate(unet_dict)
         unet_dict.key = 456
+        unet_dict.in_dim = 2
         suff_model = hydra.utils.instantiate(unet_dict)
     else:
         layer_sizes = cfg.mlp.layer_sizes

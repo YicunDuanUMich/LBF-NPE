@@ -1,7 +1,7 @@
 seed: 123
 device: 'cuda:0'
 interval_partition_size: 100
-model: 'mlp'
+model: 'unet'
 method: 'wavelet'
 
 unet:
@@ -26,3 +26,15 @@ unet:
 
 mlp:
   layer_sizes: [4, 1024, 1024, 1024]
+
+
+my_transformer:
+  _target_: network.MyTransformer
+  in_dim: 1
+  embedding_dim: 256
+  hidden_dim: 256
+  num_heads: 4
+  num_layers: 4
+  dropout_rate: 0.0
+  num_classes: 200
+  key: 123

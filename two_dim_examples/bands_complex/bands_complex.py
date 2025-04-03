@@ -20,7 +20,7 @@ from setup import setup
 # @hydra.main(version_base=None, config_path=".", config_name="two_moons_wavelet")
 def main():
     with initialize(config_path="."):
-        cfg = compose(config_name="two_moons_wavelet")
+        cfg = compose(config_name="bands_complex")
 
     (
         step_fn,

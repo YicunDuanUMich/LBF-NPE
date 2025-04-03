@@ -86,6 +86,7 @@ def plot_point(
     ax[0, 2].axvline(true_theta[i][0], c="r")
 
     ax[1, 3].remove()
+    plt.savefig("figs/spiral_plot_{}.png".format(i))
     plt.show()
 
 

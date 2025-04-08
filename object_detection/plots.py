@@ -4,6 +4,8 @@ import einops
 import jax
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
+import numpy as np
+import torch
 
 
 def plot_point(i, theta, y, my_spline, model, dividing_line, key):
@@ -22,6 +24,62 @@ def plot_point(i, theta, y, my_spline, model, dividing_line, key):
     ax[0, 1].imshow(
         y[i][0], interpolation="nearest", origin="upper", extent=[0, 16, 16, 0]
     )
+    ax[0, 0].plot(exped1[:, i], my_spline.t_values, c="g")
+    ax[0, 0].axhline(theta[i][0], c="r")
+    ax[0, 0].axhline(theta[i][2], c="r")
+    ax[0, 0].invert_xaxis()
+    ax[1, 1].plot(my_spline.t_values, exped2[:, i], c="g")
+    ax[1, 1].axvline(theta[i][1], c="r")
+    ax[1, 1].axvline(theta[i][3], c="r")
+
+    ax[0, 1].axhline(theta[i][0], c="r")
+    ax[0, 1].axvline(theta[i][1], c="r")
+    ax[0, 1].axhline(theta[i][2], c="r")
+    ax[0, 1].axvline(theta[i][3], c="r")
+
+    ax[1, 0].remove()
+    ax[0, 1].set_xlim(0, 16)
+    ax[0, 1].set_ylim(0, 16)
+    plt.savefig(f"detection_{i}.png")
+
+
+def plot_point(i, theta, y, model, suff_model, key):
+    n_grid_points = 200
+    dummy_grid = jnp.linspace(0, 16, n_grid_points)
+    vals = torch.tensor(np.array(dummy_grid))
+    all_vals = torch.cartesian_prod(vals, vals)
+    all_vals = jnp.array(all_vals.numpy())
+    eval_pts = all_vals
+
+    # First object
+    repeated_eval_points = jnp.concatenate([eval_pts, eval_pts], axis=-1)
+    to_vmap = functools.partial(suff_model.__call__, key=key)
+    bvec = jax.vmap(to_vmap)(repeated_eval_points)
+
+    to_vmap2 = functools.partial(model.__call__, key=key)
+    coeffs = jax.vmap(to_vmap2)(y)
+
+    dotted = coeffs @ bvec.T
+    dotted = jnp.clip(dotted, min=-10.0, max=10.0)
+    exped = jnp.exp(dotted)
+    exped = einops.rearrange(
+        exped, "b (d1 d2) -> b d1 d2", d1=n_grid_points, d2=n_grid_points
+    )
+    densities = exped[i]
+
+    vals_fine = torch.tensor(np.array(dummy_grid))
+    X, Y = torch.meshgrid(vals, vals)
+    Xfine, Yfine = torch.meshgrid(vals_fine, vals_fine)
+    Z = densities.reshape(X.shape)
+    Z = Z / Z.sum()
+    Z = np.array(Z)
+
+    fig, ax = plt.subplots(nrows=2, ncols=2, figsize=(10, 10))
+    ax[0, 1].imshow(
+        y[i][0], interpolation="nearest", origin="lower", extent=[0, 16, 0, 16]
+    )
+    ax[0, 0].pcolormesh(X.cpu().numpy(), Y.cpu().numpy(), Z)
+
     ax[0, 0].plot(exped1[:, i], my_spline.t_values, c="g")
     ax[0, 0].axhline(theta[i][0], c="r")
     ax[0, 0].axhline(theta[i][2], c="r")

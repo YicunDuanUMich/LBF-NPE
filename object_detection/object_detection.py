@@ -58,13 +58,32 @@ def main():
         suff_opt_state,
         kwargs,
     ) = setup(cfg)
+
     losses = []
     for i in range(100000):
-        model, opt_state, loss, key = step_function(model, optimizer, opt_state, key)
-        losses.append(loss)
+        (
+            model,
+            optimizer,
+            opt_state,
+            suff_model,
+            suff_optimizer,
+            suff_opt_state,
+            loss_value,
+            key,
+        ) = step_function(
+            model,
+            optimizer,
+            opt_state,
+            suff_model,
+            suff_optimizer,
+            suff_opt_state,
+            None,
+            key,
+        )
+        losses.append(loss_value)
 
         if i % 1 == 0:
-            print(f"Step {i}, Loss: {loss}")
+            print(f"Step {i}, Loss: {loss_value}")
 
 
 if __name__ == "__main__":

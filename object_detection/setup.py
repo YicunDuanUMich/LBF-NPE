@@ -46,7 +46,7 @@ def generate(num_images):
     img_dim = 16  # Needs to be square for now
     img_width = img_dim
     img_height = img_dim
-    max_objects = 4
+    max_objects = 2
     psf_stdev = 1
     background_intensity = 100.0
     device = "cuda"
@@ -96,9 +96,16 @@ def one_hot_nearest_index(grid: jnp.ndarray, values: jnp.ndarray) -> jnp.ndarray
 
 @eqx.filter_jit
 def vmap_gradient_computation(
-    model, suff_model, theta, y, my_spline, key, n_pts, eval_pts=None
+    model, suff_model, theta_raw, y, my_spline, key, n_pts, eval_pts=None
 ):
-    dummy_grid = jnp.linspace(0, 16, n_pts)
+    # Eval pts for Monte Carlo integration
+    n_eval_pts = 10000
+    eval_pts = jax.random.uniform(key, (n_eval_pts, 4), minval=0.0, maxval=16.0)
+
+    theta = einops.rearrange(theta_raw, "b dim1 dim2 -> b (dim1 dim2)")
+    perm = jnp.array([1, 0])
+    theta_perm = theta_raw[:, perm, :]
+    theta_perm = einops.rearrange(theta_perm, "b dim1 dim2 -> b (dim1 dim2)")
 
     to_vmap = functools.partial(suff_model.__call__, key=key)
     bvec = jax.vmap(to_vmap)(eval_pts)
@@ -109,27 +116,36 @@ def vmap_gradient_computation(
     dotted = coeffs @ bvec.T
     dotted = jnp.clip(dotted, min=-10.0, max=10.0)
     exped = jnp.exp(dotted)
-    exped = einops.rearrange(
-        exped, "b (dim1 dim2) -> b dim1 dim2", dim1=n_pts, dim2=n_pts
-    )
-    integrated_temp = jnp.trapezoid(exped, dummy_grid, axis=-1)
-    integrals = jax.numpy.trapezoid(integrated_temp, dummy_grid, axis=-1)
+    integrals = exped.sum(-1)
 
     to_vmap3 = functools.partial(suff_model.__call__, key=key)
     bvec_true = jax.vmap(to_vmap3)(theta)
+    bvec_true_perm = jax.vmap(to_vmap3)(theta_perm)
     # bvec_true = jax.vmap(suff_model)(theta)
     # bvec_true = jnp.clip(bvec_true, min=0.0, max=1e4)
     nums = jnp.sum(bvec_true * coeffs, axis=1)
     nums = jnp.clip(nums, min=-10.0, max=10.0)
     loss = (-1 * nums + jnp.log(integrals)).mean()
-    return loss
+
+    nums_perm = jnp.sum(bvec_true_perm * coeffs, axis=1)
+    nums_perm = jnp.clip(nums_perm, min=-10.0, max=10.0)
+    loss_perm = (-1 * nums_perm + jnp.log(integrals)).mean()
+    return loss + loss_perm
 
 
 @eqx.filter_jit
 def vmap_gradient_computation_suff(
-    suff_model, model, theta, y, my_spline, key, n_pts, eval_pts=None
+    suff_model, model, theta_raw, y, my_spline, key, n_pts, eval_pts=None
 ):
-    dummy_grid = jnp.linspace(0, 16, n_pts)
+
+    # Eval pts for Monte Carlo integration
+    n_eval_pts = 10000
+    eval_pts = jax.random.uniform(key, (n_eval_pts, 4), minval=0.0, maxval=16.0)
+
+    theta = einops.rearrange(theta_raw, "b dim1 dim2 -> b (dim1 dim2)")
+    perm = jnp.array([1, 0])
+    theta_perm = theta_raw[:, perm, :]
+    theta_perm = einops.rearrange(theta_perm, "b dim1 dim2 -> b (dim1 dim2)")
 
     to_vmap = functools.partial(suff_model.__call__, key=key)
     bvec = jax.vmap(to_vmap)(eval_pts)
@@ -140,20 +156,22 @@ def vmap_gradient_computation_suff(
     dotted = coeffs @ bvec.T
     dotted = jnp.clip(dotted, min=-10.0, max=10.0)
     exped = jnp.exp(dotted)
-    exped = einops.rearrange(
-        exped, "b (dim1 dim2) -> b dim1 dim2", dim1=n_pts, dim2=n_pts
-    )
-    integrated_temp = jnp.trapezoid(exped, dummy_grid, axis=-1)
-    integrals = jax.numpy.trapezoid(integrated_temp, dummy_grid, axis=-1)
+    exped = jnp.exp(dotted)
+    integrals = exped.sum(-1)
 
     to_vmap3 = functools.partial(suff_model.__call__, key=key)
     bvec_true = jax.vmap(to_vmap3)(theta)
+    bvec_true_perm = jax.vmap(to_vmap3)(theta_perm)
     # bvec_true = jax.vmap(suff_model)(theta)
     # bvec_true = jnp.clip(bvec_true, min=0.0, max=1e4)
     nums = jnp.sum(bvec_true * coeffs, axis=1)
     nums = jnp.clip(nums, min=-10.0, max=10.0)
     loss = (-1 * nums + jnp.log(integrals)).mean()
-    return loss
+
+    nums_perm = jnp.sum(bvec_true_perm * coeffs, axis=1)
+    nums_perm = jnp.clip(nums_perm, min=-10.0, max=10.0)
+    loss_perm = (-1 * nums_perm + jnp.log(integrals)).mean()
+    return loss + loss_perm
 
 
 @eqx.filter_jit
@@ -228,51 +246,60 @@ def step_fn(
     eval_pts,
 ):
 
-    k1 = 1000
-    k2 = 1000
+    k1 = 1
+    k2 = 1
 
     for _ in range(k1):
         locs, images = generate(32)
-        model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key = (
-            make_step(
-                model,
-                suff_model,
-                locs,
-                images,
-                optimizer,
-                opt_state,
-                suff_optimizer,
-                suff_opt_state,
-                key,
-                n_pts,
-                eval_pts,
-            )
+        model, suff_model, opt_state, suff_opt_state, loss_value, key = make_step(
+            model,
+            suff_model,
+            locs,
+            images,
+            None,  # my_spline,
+            optimizer,
+            opt_state,
+            suff_optimizer,
+            suff_opt_state,
+            key,
+            n_pts,
+            eval_pts,
         )
         key = jr.split(key)[0]
+        print(loss_value)
 
     for _ in range(k2):
         locs, images = generate(32)
-        model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key = (
-            make_step_suff(
-                model,
-                suff_model,
-                locs,
-                images,
-                optimizer,
-                opt_state,
-                suff_optimizer,
-                suff_opt_state,
-                key,
-                n_pts,
-                eval_pts,
-            )
+        model, suff_model, opt_state, suff_opt_state, loss_value, key = make_step_suff(
+            model,
+            suff_model,
+            locs,
+            images,
+            None,  # my_spline,
+            optimizer,
+            opt_state,
+            suff_optimizer,
+            suff_opt_state,
+            key,
+            n_pts,
+            eval_pts,
         )
         key = jr.split(key)[0]
+        print(loss_value)
 
-    model, opt_state, loss, key = make_step(
-        model, locs, images, my_spline, optimizer, opt_state, key
+    # model, opt_state, loss, key = make_step(
+    #     model, locs, images, my_spline, optimizer, opt_state, key
+    # )
+    return (
+        model,
+        optimizer,
+        opt_state,
+        suff_model,
+        suff_optimizer,
+        suff_opt_state,
+        loss_value,
+        key,
     )
-    return model, opt_state, loss, key
 
 
 def setup(cfg):
@@ -294,7 +321,7 @@ def setup(cfg):
     is_biggan = False
     dim_mults = [1, 1, 1]
     hidden_size = 32
-    out_dim = 2 * nknots
+    out_dim = n_basis_fcns
     heads = 4
     dim_head = 64
     dropout_rate = 0.3

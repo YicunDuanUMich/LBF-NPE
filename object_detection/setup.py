@@ -99,13 +99,11 @@ def vmap_gradient_computation(
     model, suff_model, theta_raw, y, my_spline, key, n_pts, eval_pts=None
 ):
     # Eval pts for Monte Carlo integration
-    n_eval_pts = 10000
-    eval_pts = jax.random.uniform(key, (n_eval_pts, 4), minval=0.0, maxval=16.0)
+    n_eval_pts = 20000
+    eval_pts = jax.random.uniform(key, (n_eval_pts, 2), minval=0.0, maxval=16.0)
 
-    theta = einops.rearrange(theta_raw, "b dim1 dim2 -> b (dim1 dim2)")
-    perm = jnp.array([1, 0])
-    theta_perm = theta_raw[:, perm, :]
-    theta_perm = einops.rearrange(theta_perm, "b dim1 dim2 -> b (dim1 dim2)")
+    first_theta = theta_raw[:, 0, :]
+    second_theta = theta_raw[:, 1, :]
 
     to_vmap = functools.partial(suff_model.__call__, key=key)
     bvec = jax.vmap(to_vmap)(eval_pts)
@@ -119,18 +117,18 @@ def vmap_gradient_computation(
     integrals = exped.sum(-1)
 
     to_vmap3 = functools.partial(suff_model.__call__, key=key)
-    bvec_true = jax.vmap(to_vmap3)(theta)
-    bvec_true_perm = jax.vmap(to_vmap3)(theta_perm)
+    bvec_true_first = jax.vmap(to_vmap3)(first_theta)
+    bvec_true_second = jax.vmap(to_vmap3)(second_theta)
     # bvec_true = jax.vmap(suff_model)(theta)
     # bvec_true = jnp.clip(bvec_true, min=0.0, max=1e4)
-    nums = jnp.sum(bvec_true * coeffs, axis=1)
-    nums = jnp.clip(nums, min=-10.0, max=10.0)
-    loss = (-1 * nums + jnp.log(integrals)).mean()
+    nums_first = jnp.sum(bvec_true_first * coeffs, axis=1)
+    nums_second = jnp.sum(bvec_true_second * coeffs, axis=1)
+    nums_first = jnp.clip(nums_first, min=-10.0, max=10.0)
+    nums_second = jnp.clip(nums_first, min=-10.0, max=10.0)
+    loss_first = (-1 * nums_first + jnp.log(integrals)).mean()
+    loss_second = (-1 * nums_second + jnp.log(integrals)).mean()
 
-    nums_perm = jnp.sum(bvec_true_perm * coeffs, axis=1)
-    nums_perm = jnp.clip(nums_perm, min=-10.0, max=10.0)
-    loss_perm = (-1 * nums_perm + jnp.log(integrals)).mean()
-    return loss + loss_perm
+    return loss_first + loss_second
 
 
 @eqx.filter_jit
@@ -139,13 +137,11 @@ def vmap_gradient_computation_suff(
 ):
 
     # Eval pts for Monte Carlo integration
-    n_eval_pts = 10000
-    eval_pts = jax.random.uniform(key, (n_eval_pts, 4), minval=0.0, maxval=16.0)
+    n_eval_pts = 20000
+    eval_pts = jax.random.uniform(key, (n_eval_pts, 2), minval=0.0, maxval=16.0)
 
-    theta = einops.rearrange(theta_raw, "b dim1 dim2 -> b (dim1 dim2)")
-    perm = jnp.array([1, 0])
-    theta_perm = theta_raw[:, perm, :]
-    theta_perm = einops.rearrange(theta_perm, "b dim1 dim2 -> b (dim1 dim2)")
+    first_theta = theta_raw[:, 0, :]
+    second_theta = theta_raw[:, 1, :]
 
     to_vmap = functools.partial(suff_model.__call__, key=key)
     bvec = jax.vmap(to_vmap)(eval_pts)
@@ -156,22 +152,21 @@ def vmap_gradient_computation_suff(
     dotted = coeffs @ bvec.T
     dotted = jnp.clip(dotted, min=-10.0, max=10.0)
     exped = jnp.exp(dotted)
-    exped = jnp.exp(dotted)
     integrals = exped.sum(-1)
 
     to_vmap3 = functools.partial(suff_model.__call__, key=key)
-    bvec_true = jax.vmap(to_vmap3)(theta)
-    bvec_true_perm = jax.vmap(to_vmap3)(theta_perm)
+    bvec_true_first = jax.vmap(to_vmap3)(first_theta)
+    bvec_true_second = jax.vmap(to_vmap3)(second_theta)
     # bvec_true = jax.vmap(suff_model)(theta)
     # bvec_true = jnp.clip(bvec_true, min=0.0, max=1e4)
-    nums = jnp.sum(bvec_true * coeffs, axis=1)
-    nums = jnp.clip(nums, min=-10.0, max=10.0)
-    loss = (-1 * nums + jnp.log(integrals)).mean()
+    nums_first = jnp.sum(bvec_true_first * coeffs, axis=1)
+    nums_second = jnp.sum(bvec_true_second * coeffs, axis=1)
+    nums_first = jnp.clip(nums_first, min=-10.0, max=10.0)
+    nums_second = jnp.clip(nums_first, min=-10.0, max=10.0)
+    loss_first = (-1 * nums_first + jnp.log(integrals)).mean()
+    loss_second = (-1 * nums_second + jnp.log(integrals)).mean()
 
-    nums_perm = jnp.sum(bvec_true_perm * coeffs, axis=1)
-    nums_perm = jnp.clip(nums_perm, min=-10.0, max=10.0)
-    loss_perm = (-1 * nums_perm + jnp.log(integrals)).mean()
-    return loss + loss_perm
+    return loss_first + loss_second
 
 
 @eqx.filter_jit

@@ -47,12 +47,20 @@ def main():
     with initialize(version_base=None, config_path="."):
         cfg = compose(config_name="object_detection")
 
-    model, step_fn, optimizer, opt_state, my_spline, key, kwargs = setup(cfg)
+    (
+        step_function,
+        key,
+        model,
+        optimizer,
+        opt_state,
+        suff_model,
+        suff_optimizer,
+        suff_opt_state,
+        kwargs,
+    ) = setup(cfg)
     losses = []
     for i in range(100000):
-        model, opt_state, loss, key = step_fn(
-            model, optimizer, opt_state, my_spline, key
-        )
+        model, opt_state, loss, key = step_function(model, optimizer, opt_state, key)
         losses.append(loss)
 
         if i % 1 == 0:

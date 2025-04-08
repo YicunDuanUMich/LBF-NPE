@@ -29,6 +29,7 @@ sys.path.append("../")
 import math
 
 import equinox as eqx
+import hydra
 import jax
 import jax.numpy as jnp
 import jax.random as jr
@@ -94,38 +95,84 @@ def one_hot_nearest_index(grid: jnp.ndarray, values: jnp.ndarray) -> jnp.ndarray
 
 
 @eqx.filter_jit
-def vmap_gradient_computation1(model, theta, y, my_spline, key):
-    to_vmap = functools.partial(model.__call__, key=key)
-    coeffs = jax.vmap(to_vmap)(y)
-    # coeffs = jax.vmap(model)(y, False, key)
-    dividing_line = 60
-    chunk1 = coeffs[:, :dividing_line]
-    chunk2 = coeffs[:, dividing_line:]
-    # chunk2 = coeffs[:, dividing_line:2*dividing_line]
-    # chunk3 = coeffs[:, 2*dividing_line:3*dividing_line]
-    # chunk4 = coeffs[:, 3*dividing_line:]
-    spline_curve_vals1, _, _ = my_spline(chunk1.T)
-    spline_curve_vals2, _, _ = my_spline(chunk2.T)
-    exped1 = jnp.exp(spline_curve_vals1)
-    exped2 = jnp.exp(spline_curve_vals2)
-    integrals1 = jax.numpy.trapezoid(exped1, my_spline.t_values, axis=0)
-    integrals2 = jax.numpy.trapezoid(exped2, my_spline.t_values, axis=0)
+def vmap_gradient_computation(
+    model, suff_model, theta, y, my_spline, key, n_pts, eval_pts=None
+):
+    dummy_grid = jnp.linspace(0, 16, n_pts)
 
-    theta = einops.rearrange(theta, "b d1 d2 -> b (d1 d2)")
-    one_hotted1 = one_hot_nearest_index(my_spline.t_values, theta[:, 0].reshape(-1))
-    one_hotted2 = one_hot_nearest_index(my_spline.t_values, theta[:, 1].reshape(-1))
+    to_vmap = functools.partial(suff_model.__call__, key=key)
+    bvec = jax.vmap(to_vmap)(eval_pts)
 
-    nums1 = jnp.diag(jnp.matmul(one_hotted1, spline_curve_vals1))
-    nums2 = jnp.diag(jnp.matmul(one_hotted2, spline_curve_vals2))
-    return (-1 * nums1 + jnp.log(integrals1)).mean() + (
-        -1 * nums2 + jnp.log(integrals2)
-    ).mean()
+    to_vmap2 = functools.partial(model.__call__, key=key)
+    coeffs = jax.vmap(to_vmap2)(y)
+
+    dotted = coeffs @ bvec.T
+    dotted = jnp.clip(dotted, min=-10.0, max=10.0)
+    exped = jnp.exp(dotted)
+    exped = einops.rearrange(
+        exped, "b (dim1 dim2) -> b dim1 dim2", dim1=n_pts, dim2=n_pts
+    )
+    integrated_temp = jnp.trapezoid(exped, dummy_grid, axis=-1)
+    integrals = jax.numpy.trapezoid(integrated_temp, dummy_grid, axis=-1)
+
+    to_vmap3 = functools.partial(suff_model.__call__, key=key)
+    bvec_true = jax.vmap(to_vmap3)(theta)
+    # bvec_true = jax.vmap(suff_model)(theta)
+    # bvec_true = jnp.clip(bvec_true, min=0.0, max=1e4)
+    nums = jnp.sum(bvec_true * coeffs, axis=1)
+    nums = jnp.clip(nums, min=-10.0, max=10.0)
+    loss = (-1 * nums + jnp.log(integrals)).mean()
+    return loss
 
 
 @eqx.filter_jit
-def make_step(model, theta, y, my_spline, optimizer, opt_state, key):
-    loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation1)(
-        model, theta, y, my_spline, key
+def vmap_gradient_computation_suff(
+    suff_model, model, theta, y, my_spline, key, n_pts, eval_pts=None
+):
+    dummy_grid = jnp.linspace(0, 16, n_pts)
+
+    to_vmap = functools.partial(suff_model.__call__, key=key)
+    bvec = jax.vmap(to_vmap)(eval_pts)
+
+    to_vmap2 = functools.partial(model.__call__, key=key)
+    coeffs = jax.vmap(to_vmap2)(y)
+
+    dotted = coeffs @ bvec.T
+    dotted = jnp.clip(dotted, min=-10.0, max=10.0)
+    exped = jnp.exp(dotted)
+    exped = einops.rearrange(
+        exped, "b (dim1 dim2) -> b dim1 dim2", dim1=n_pts, dim2=n_pts
+    )
+    integrated_temp = jnp.trapezoid(exped, dummy_grid, axis=-1)
+    integrals = jax.numpy.trapezoid(integrated_temp, dummy_grid, axis=-1)
+
+    to_vmap3 = functools.partial(suff_model.__call__, key=key)
+    bvec_true = jax.vmap(to_vmap3)(theta)
+    # bvec_true = jax.vmap(suff_model)(theta)
+    # bvec_true = jnp.clip(bvec_true, min=0.0, max=1e4)
+    nums = jnp.sum(bvec_true * coeffs, axis=1)
+    nums = jnp.clip(nums, min=-10.0, max=10.0)
+    loss = (-1 * nums + jnp.log(integrals)).mean()
+    return loss
+
+
+@eqx.filter_jit
+def make_step(
+    model,
+    suff_model,
+    theta,
+    y,
+    my_spline,
+    optimizer,
+    opt_state,
+    suff_optimizer,
+    suff_opt_state,
+    key,
+    n_pts,
+    eval_pts=None,
+):
+    loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation)(
+        model, suff_model, theta, y, my_spline, key, n_pts, eval_pts
     )
 
     updates, opt_state = optimizer.update(
@@ -135,12 +182,93 @@ def make_step(model, theta, y, my_spline, optimizer, opt_state, key):
 
     key, _ = jax.random.split(key)
 
-    return model, opt_state, loss_value, key
+    return model, suff_model, opt_state, suff_opt_state, loss_value, key
 
 
 @eqx.filter_jit
-def step_fn(model, optimizer, opt_state, my_spline, key):
-    locs, images = generate(32)
+def make_step_suff(
+    model,
+    suff_model,
+    theta,
+    y,
+    my_spline,
+    optimizer,
+    opt_state,
+    suff_optimizer,
+    suff_opt_state,
+    key,
+    n_pts,
+    eval_pts=None,
+):
+    loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation_suff)(
+        suff_model, model, theta, y, my_spline, key, n_pts, eval_pts
+    )
+
+    updates, suff_opt_state = suff_optimizer.update(
+        grads, suff_opt_state, eqx.filter(suff_model, eqx.is_array)
+    )
+    suff_model = eqx.apply_updates(suff_model, updates)
+
+    key, _ = jax.random.split(key)
+
+    return model, suff_model, opt_state, suff_opt_state, loss_value, key
+
+
+@eqx.filter_jit
+def step_fn(
+    model,
+    optimizer,
+    opt_state,
+    suff_model,
+    suff_optimizer,
+    suff_opt_state,
+    my_spline,
+    key,
+    n_pts,
+    eval_pts,
+):
+
+    k1 = 1000
+    k2 = 1000
+
+    for _ in range(k1):
+        locs, images = generate(32)
+        model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key = (
+            make_step(
+                model,
+                suff_model,
+                locs,
+                images,
+                optimizer,
+                opt_state,
+                suff_optimizer,
+                suff_opt_state,
+                key,
+                n_pts,
+                eval_pts,
+            )
+        )
+        key = jr.split(key)[0]
+
+    for _ in range(k2):
+        locs, images = generate(32)
+        model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key = (
+            make_step_suff(
+                model,
+                suff_model,
+                locs,
+                images,
+                optimizer,
+                opt_state,
+                suff_optimizer,
+                suff_opt_state,
+                key,
+                n_pts,
+                eval_pts,
+            )
+        )
+        key = jr.split(key)[0]
+
     model, opt_state, loss, key = make_step(
         model, locs, images, my_spline, optimizer, opt_state, key
     )
@@ -160,6 +288,7 @@ def setup(cfg):
     nknots = 60
     degree = 3
     n_grid_points = 1600
+    n_basis_fcns = 20
 
     data_shape = (1, 16, 16)
     is_biggan = False
@@ -187,18 +316,29 @@ def setup(cfg):
         key=key,
     )
 
+    suff_model = hydra.utils.instantiate(cfg.my_transformer)
+
     lr = cfg.lr
     # dropout_rate = 0.1
     beta1 = cfg.beta1
     beta2 = cfg.beta2
+
+    dummy_grid = jnp.linspace(0, 16, n_grid_points)
+    vals = torch.tensor(np.array(dummy_grid))
+    all_vals = torch.cartesian_prod(vals, vals)
+    all_vals = jnp.array(all_vals.numpy())
+    eval_pts = all_vals
 
     optimizer = optax.adamw(
         learning_rate=lr,
         b1=beta1,
         b2=beta2,
     )
+    suff_optimizer = optax.adamw(1e-4)
 
     opt_state = optimizer.init(eqx.filter(model, eqx.is_inexact_array))
+    suff_opt_state = suff_optimizer.init(eqx.filter(suff_model, eqx.is_inexact_array))
+
     my_spline = DeclanBSpline(
         min_val=min_val,
         max_val=max_val,
@@ -213,6 +353,19 @@ def setup(cfg):
         "nknots": nknots,
         "degree": degree,
         "n_grid_points": n_grid_points,
+        "eval_pts": eval_pts,
     }
 
-    return (model, step_fn, optimizer, opt_state, my_spline, key, kwargs)
+    adj_step_fn = functools.partial(step_fn, n_pts=n_grid_points, eval_pts=eval_pts)
+
+    return (
+        adj_step_fn,
+        key,
+        model,
+        optimizer,
+        opt_state,
+        suff_model,
+        suff_optimizer,
+        suff_opt_state,
+        kwargs,
+    )

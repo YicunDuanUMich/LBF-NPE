@@ -101,6 +101,64 @@ class AttentionBlock(eqx.Module):
         return x
 
 
+class MyTransformer(eqx.Module):
+    attention_blocks: list[AttentionBlock]
+    mlp1: eqx.nn.Sequential
+    mlp2: eqx.nn.Sequential
+    num_layers: int
+
+    def __init__(
+        self,
+        in_dim: int,
+        embedding_dim: int,
+        hidden_dim: int,
+        num_heads: int,
+        num_layers: int,
+        dropout_rate: float,
+        num_classes: int,
+        key: int,
+    ):
+        key = jax.random.PRNGKey(key)
+        key1, key2, key3, key4, key5 = jr.split(key, 5)
+        self.mlp1 = eqx.nn.Sequential(
+            [
+                eqx.nn.Linear(in_dim, embedding_dim, key=key5),
+            ]
+        )
+
+        self.num_layers = num_layers
+
+        self.attention_blocks = [
+            AttentionBlock(embedding_dim, hidden_dim, num_heads, dropout_rate, key4)
+            for _ in range(self.num_layers)
+        ]
+
+        self.mlp2 = eqx.nn.Sequential(
+            [
+                # eqx.nn.LayerNorm(embedding_dim),
+                eqx.nn.Linear(embedding_dim, num_classes, key=key5),
+            ]
+        )
+
+    def __call__(
+        self,
+        x: Float[Array, "channels height width"],
+        key: PRNGKeyArray,
+    ) -> Float[Array, "num_classes"]:
+        x = self.mlp1(x)
+        attention_keys = jr.split(key, num=self.num_layers)
+        enable_dropout = False
+        x = x.reshape(1, -1)
+        for block, attention_key in zip(self.attention_blocks, attention_keys):
+            x = block(x, enable_dropout, key=attention_key)
+            # print(x.shape)
+
+        x = x.reshape(-1)
+        x = self.mlp2(x)
+
+        return x
+
+
 class VisionTransformer(eqx.Module):
     patch_embedding: PatchEmbedding
     positional_embedding: jnp.ndarray

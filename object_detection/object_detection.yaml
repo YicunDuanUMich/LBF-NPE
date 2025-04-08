@@ -6,3 +6,14 @@ n_grid_points: 1600
 lr: 0.0001
 beta1: 0.9
 beta2: 0.999
+
+my_transformer:
+  _target_: network.MyTransformer
+  in_dim: 1
+  embedding_dim: 256
+  hidden_dim: 256
+  num_heads: 4
+  num_layers: 4
+  dropout_rate: 0.0
+  num_classes: 20
+  key: 123

@@ -42,6 +42,8 @@ from setup import setup
 from splinex.splinex import BSpline, DeclanBSpline
 from splinex.splinex.utils import clamp_ctrls, compute_knots
 
+# jax.config.update("jax_disable_jit", True)
+
 
 def main():
     with initialize(version_base=None, config_path="."):

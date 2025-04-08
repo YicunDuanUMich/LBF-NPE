@@ -101,6 +101,32 @@ class AttentionBlock(eqx.Module):
         return x
 
 
+class CNN(eqx.Module):
+    layers: list
+
+    def __init__(self, key):
+        key1, key2, key3, key4 = jax.random.split(key, 4)
+        # Standard CNN setup: convolutional layer, followed by flattening,
+        # with a small MLP on top.
+        self.layers = [
+            eqx.nn.Conv2d(1, 3, kernel_size=4, key=key1),
+            eqx.nn.MaxPool2d(kernel_size=2),
+            jax.nn.relu,
+            jnp.ravel,
+            eqx.nn.Linear(432, 256, key=key2),
+            # jax.nn.sigmoid,
+            # eqx.nn.Linear(512, 64, key=key3),
+            # jax.nn.relu,
+            # eqx.nn.Linear(64, 10, key=key4),
+            # jax.nn.log_softmax,
+        ]
+
+    def __call__(self, x: Float[Array, "1 28 28"]) -> Float[Array, "10"]:
+        for layer in self.layers:
+            x = layer(x)
+        return x
+
+
 class MyTransformer(eqx.Module):
     attention_blocks: list[AttentionBlock]
     mlp1: eqx.nn.Sequential
@@ -125,6 +151,60 @@ class MyTransformer(eqx.Module):
                 eqx.nn.Linear(in_dim, embedding_dim, key=key5),
             ]
         )
+
+        self.num_layers = num_layers
+
+        self.attention_blocks = [
+            AttentionBlock(embedding_dim, hidden_dim, num_heads, dropout_rate, key4)
+            for _ in range(self.num_layers)
+        ]
+
+        self.mlp2 = eqx.nn.Sequential(
+            [
+                # eqx.nn.LayerNorm(embedding_dim),
+                eqx.nn.Linear(embedding_dim, num_classes, key=key5),
+            ]
+        )
+
+    def __call__(
+        self,
+        x: Float[Array, "channels height width"],
+        key: PRNGKeyArray,
+    ) -> Float[Array, "num_classes"]:
+        x = self.mlp1(x)
+        attention_keys = jr.split(key, num=self.num_layers)
+        enable_dropout = False
+        x = x.reshape(1, -1)
+        for block, attention_key in zip(self.attention_blocks, attention_keys):
+            x = block(x, enable_dropout, key=attention_key)
+            # print(x.shape)
+
+        x = x.reshape(-1)
+        x = self.mlp2(x)
+
+        return x
+
+
+class MyImageTransformer(eqx.Module):
+    attention_blocks: list[AttentionBlock]
+    mlp1: eqx.nn.Sequential
+    mlp2: eqx.nn.Sequential
+    num_layers: int
+
+    def __init__(
+        self,
+        in_dim: int,
+        embedding_dim: int,
+        hidden_dim: int,
+        num_heads: int,
+        num_layers: int,
+        dropout_rate: float,
+        num_classes: int,
+        key: int,
+    ):
+        key = jax.random.PRNGKey(key)
+        key1, key2, key3, key4, key5 = jr.split(key, 5)
+        self.mlp1 = CNN(key1)
 
         self.num_layers = num_layers
 

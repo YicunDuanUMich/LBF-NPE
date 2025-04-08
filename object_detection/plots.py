@@ -52,9 +52,10 @@ def plot_point(i, theta, y, model, suff_model, key):
     eval_pts = all_vals
 
     # First object
-    repeated_eval_points = jnp.concatenate([eval_pts, eval_pts], axis=-1)
+    # repeated_eval_points = jnp.concatenate([eval_pts, eval_pts], axis=-1)
     to_vmap = functools.partial(suff_model.__call__, key=key)
-    bvec = jax.vmap(to_vmap)(repeated_eval_points)
+    # bvec = jax.vmap(to_vmap)(repeated_eval_points)
+    bvec = jax.vmap(to_vmap)(eval_pts)
 
     to_vmap2 = functools.partial(model.__call__, key=key)
     coeffs = jax.vmap(to_vmap2)(y)
@@ -72,7 +73,7 @@ def plot_point(i, theta, y, model, suff_model, key):
     Xfine, Yfine = torch.meshgrid(vals_fine, vals_fine)
     Z = densities.reshape(X.shape)
     Z = Z / Z.sum()
-    Z = np.array(Z)
+    Z = np.array(Z).T
 
     fig, ax = plt.subplots(nrows=2, ncols=2, figsize=(10, 10))
     ax[0, 1].imshow(

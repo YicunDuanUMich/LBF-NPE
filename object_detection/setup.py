@@ -227,7 +227,7 @@ def make_step_suff(
     return model, suff_model, opt_state, suff_opt_state, loss_value, key
 
 
-@eqx.filter_jit
+# @eqx.filter_jit
 def step_fn(
     model,
     optimizer,
@@ -241,8 +241,8 @@ def step_fn(
     eval_pts,
 ):
 
-    k1 = 1
-    k2 = 1
+    k1 = 1000
+    k2 = 1000
 
     for _ in range(k1):
         locs, images = generate(32)
@@ -324,19 +324,7 @@ def setup(cfg):
     attn_resolutions = [4, 8, 16]
     final_activation = None
 
-    model = UNet(
-        data_shape,
-        is_biggan,
-        dim_mults,
-        hidden_size,
-        out_dim,
-        heads,
-        dim_head,
-        dropout_rate,
-        num_res_blocks,
-        attn_resolutions,
-        key=key,
-    )
+    model = hydra.utils.instantiate(cfg.my_image_net)
 
     suff_model = hydra.utils.instantiate(cfg.my_transformer)
 
@@ -352,11 +340,11 @@ def setup(cfg):
     eval_pts = all_vals
 
     optimizer = optax.adamw(
-        learning_rate=lr,
+        learning_rate=1e-5,
         b1=beta1,
         b2=beta2,
     )
-    suff_optimizer = optax.adamw(1e-4)
+    suff_optimizer = optax.adamw(1e-5)
 
     opt_state = optimizer.init(eqx.filter(model, eqx.is_inexact_array))
     suff_opt_state = suff_optimizer.init(eqx.filter(suff_model, eqx.is_inexact_array))

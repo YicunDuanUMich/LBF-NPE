@@ -17,3 +17,14 @@ my_transformer:
   dropout_rate: 0.0
   num_classes: 20
   key: 123
+
+my_image_net:
+  _target_: network.MyImageTransformer
+  in_dim: 256
+  embedding_dim: 256
+  hidden_dim: 256
+  num_heads: 4
+  num_layers: 4
+  dropout_rate: 0.0
+  num_classes: 20
+  key: 123

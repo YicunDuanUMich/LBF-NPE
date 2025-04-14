@@ -108,6 +108,10 @@ def setup(cfg: DictConfig):
     min_val = 0.0
     max_val = 2 * math.pi
     n_grid_points = cfg.n_grid_points
+    logger_string = cfg.logger_string
+    log_dir = cfg.log_dir
+    if not os.path.exists(log_dir):
+        os.makedirs(log_dir)
 
     if method == "bspline":
         nknots = cfg.n_knots
@@ -143,5 +147,7 @@ def setup(cfg: DictConfig):
         "max_val": max_val,
         "n_grid_points": n_grid_points,
         "method": method,
+        "logger_string": logger_string,
+        "log_dir": log_dir,
     }
     return step_fn, key, model, my_spline, optimizer, opt_state, device, kwargs

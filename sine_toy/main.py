@@ -34,6 +34,7 @@ from network import MLP, DeepDenseResidualNN, DenseResidualNN, UNet
 from plots import plot_point_mdn, plot_point_spline
 from scipy.interpolate import BSpline as ScipyBSpline
 from setup import generate, setup, step_method
+from utils import load_model, load_opt_state, save_model, save_opt_state
 
 from splinex.splinex import BSpline, DeclanBSpline
 from splinex.splinex.utils import clamp_ctrls, compute_knots
@@ -41,11 +42,13 @@ from splinex.splinex.utils import clamp_ctrls, compute_knots
 
 @hydra.main(version_base=None, config_path=".", config_name="sine")
 def main(cfg):
-    with initialize(config_path="."):
-        cfg = compose(config_name="sine")
+    # with initialize(config_path="."):
+    #     cfg = compose(config_name="sine")
     cfg.method = "mdn"
     step_fn, key, model, my_spline, optimizer, opt_state, device, kwargs = setup(cfg)
     losses = []
+    log_dir = kwargs["log_dir"]
+    logger_string = kwargs["logger_string"]
     for i in range(100000):
         key, model, my_spline, optimizer, opt_state, device, loss, theta, y = step_fn(
             key, model, my_spline, optimizer, opt_state, device
@@ -55,6 +58,15 @@ def main(cfg):
         if i % 500 == 0:
             print(f"Step {i}, Loss: {loss}")
 
+        # Log the model
+        if (i + 1) % 10000 == 0:
+            np.save(f"{log_dir}/{logger_string}_losses.npy", np.array(losses))
+            save_model(model, f"{log_dir}/{logger_string}_model.obj")
+            save_opt_state(
+                optimizer, opt_state, i, f"{log_dir}/{logger_string}_state.obj"
+            )
+
+    # Create some plots for visualization
     for j in range(10):
         if kwargs["method"] == "bspline":
             plot_point_spline(j, theta, y, my_spline, model)

@@ -4,3 +4,8 @@ method: bspline
 lr: 1e-3
 n_grid_points: 100
 n_knots: 10
+
+# Logging info
+timestamp: ${now:%Y-%m-%d-%H-%M-%S}
+log_dir: logs
+logger_string: ${method}_${timestamp}

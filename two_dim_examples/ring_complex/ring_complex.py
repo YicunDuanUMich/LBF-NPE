@@ -12,7 +12,7 @@ import hydra
 import jax
 import numpy as np
 from hydra import compose, initialize
-from plots import plot_point, plot_point_smooth
+from plots import plot_point
 from setup import setup
 from utils import load_model, load_opt_state, save_model, save_opt_state
 
@@ -22,8 +22,8 @@ def main():
     with initialize(config_path="."):
         cfg = compose(config_name="ring_complex")
 
-    cfg.method = "adaptive"
-    cfg.model = "mlp"
+    cfg.method = "mdn"
+    cfg.model = "unet"
 
     (
         step_fn,
@@ -40,6 +40,8 @@ def main():
     losses = []
     log_dir = kwargs["log_dir"]
     logger_string = kwargs["logger_string"]
+    log_freq = kwargs["log_freq"]
+
     for i in range(100000):
         (
             key,
@@ -68,16 +70,14 @@ def main():
             print(f"Step {i}, Loss: {loss1+loss2}")
 
         # Log the model
-        if (i + 1) % 10000 == 0:
+        if (i + 1) % log_freq == 0:
             np.save(f"{log_dir}/{logger_string}_losses.npy", np.array(losses))
             save_model(model, f"{log_dir}/{logger_string}_model.obj")
             save_opt_state(
                 optimizer, opt_state, i, f"{log_dir}/{logger_string}_state.obj"
             )
 
-    for j in range(10):
-        plot_point(j, theta, y, model, suff_model, **kwargs)
-        # plt.show()
+            plot_point(theta, y, model, suff_model, key, **kwargs)
 
 
 if __name__ == "__main__":

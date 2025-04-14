@@ -22,6 +22,7 @@ import torch.distributions as D
 from hydra import compose, initialize
 from plots import plot_point
 from setup import generate_data_favi, setup
+from utils import save_model, save_opt_state
 
 
 # @hydra.main(version_base=None, config_path=".", config_name="two_moons_wavelet")
@@ -42,6 +43,8 @@ def main():
     ) = setup(cfg)
 
     losses = []
+    log_dir = kwargs["log_dir"]
+    logger_string = kwargs["logger_string"]
     for i in range(100000):
         (
             key,
@@ -68,6 +71,14 @@ def main():
 
         if i % 1 == 0:
             print(f"Step {i}, Loss: {loss1+loss2}")
+
+        # Log the model
+        if (i + 1) % 10000 == 0:
+            np.save(f"{log_dir}/{logger_string}_losses.npy", np.array(losses))
+            save_model(model, f"{log_dir}/{logger_string}_model.obj")
+            save_opt_state(
+                optimizer, opt_state, i, f"{log_dir}/{logger_string}_state.obj"
+            )
 
     for j in range(10):
         plot_point(j, theta, y, model, suff_model, **kwargs)

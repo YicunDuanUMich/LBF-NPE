@@ -781,6 +781,7 @@ class MLP(eqx.Module):
     def __call__(
         self,
         x: Float[Array, "1 1"],
+        key: Optional[PRNGKeyArray] = None,
     ) -> Float[Array, "1 1"]:
         """
         Forward pass of the MLP model.

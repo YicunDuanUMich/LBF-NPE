@@ -523,6 +523,8 @@ def setup(cfg):
             eval_pts=eval_pts,
         )
 
+    log_freq = 5000 if method == "mdn" else 5
+
     kwargs = {
         "n_grid_points": n_pts_integral,
         "n_basis_fcns": n_basis_fcns,
@@ -531,6 +533,7 @@ def setup(cfg):
         "eval_pts": eval_pts,
         "logger_string": logger_string,
         "log_dir": log_dir,
+        "log_freq": log_freq,
     }
 
     return (

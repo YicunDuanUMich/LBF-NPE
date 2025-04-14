@@ -2,7 +2,7 @@ seed: 123
 device: 'cuda:0'
 interval_partition_size: 100
 model: 'unet'
-method: 'wavelet'
+method: 'adaptive'
 
 unet:
   _target_: network.UNet

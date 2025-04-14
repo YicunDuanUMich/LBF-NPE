@@ -408,7 +408,7 @@ def step_method_mdn(
     eval_pts=None,
 ):
 
-    theta, y = generate_data_favi(32, True)
+    true_angle, true_b, true_r, theta, y = generate_data_favi(32, True)
 
     model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key = (
         make_step_mdn(

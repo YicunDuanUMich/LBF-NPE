@@ -30,6 +30,9 @@ def main():
     with initialize(config_path="."):
         cfg = compose(config_name="spiral")
 
+    cfg.method = "mdn"
+    cfg.model = "unet"
+
     (
         step_fn,
         key,

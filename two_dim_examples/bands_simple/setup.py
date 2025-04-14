@@ -535,6 +535,7 @@ def setup(cfg):
             layer_sizes.append(5 * cfg.mdn_num_components)
 
         model = MLP(layer_sizes, key=model_key1)
+        layer_sizes[0] = 2
         suff_model = MLP(layer_sizes, key=model_key2)
 
     dummy_grid = jnp.linspace(-1, 1, n_pts_integral)

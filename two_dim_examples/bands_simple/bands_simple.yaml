@@ -25,7 +25,7 @@ unet:
   key: 123
 
 mlp:
-  layer_sizes: [4, 1024, 1024, 1024]
+  layer_sizes: [1, 1024, 1024, 1024]
 
 
 my_transformer:

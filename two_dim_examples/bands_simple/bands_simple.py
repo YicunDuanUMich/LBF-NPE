@@ -22,7 +22,8 @@ def main():
     with initialize(config_path="."):
         cfg = compose(config_name="bands_simple")
 
-    cfg.method = "adaptive"
+    cfg.method = "mdn"
+    cfg.model = "mlp"
 
     (
         step_fn,

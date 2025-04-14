@@ -1,5 +1,12 @@
 """B-Spline interpolation in jax."""
 
+import os
+
+os.environ["CUDA_VISIBLE_DEVICES"] = "0"
+import sys
+
+sys.path.append("../../")
+import math
 from functools import partial
 
 import chex
@@ -7,6 +14,23 @@ import jax
 import jax.numpy as jnp
 
 from splinex.splinex.utils import clamp_ctrls, compute_knots
+
+# min_val = 0.0
+# max_val = 2 * math.pi
+# nknots = 40
+# degree = 3
+# n_grid_points = 100
+# my_spline = DeclanBSpline(
+#             min_val=min_val,
+#             max_val=max_val,
+#             nknots=nknots,
+#             n_grid_points=n_grid_points,
+#             degree=degree,
+#         )
+
+# coeffs = jnp.zeros((5, nknots))
+# coeffs = coeffs.at[0, 3].set(1.0)
+# spline_curve_vals1, _, _ = my_spline(coeffs.T)
 
 
 class DeclanBSpline:

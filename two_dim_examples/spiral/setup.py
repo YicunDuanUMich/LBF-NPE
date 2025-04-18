@@ -472,19 +472,17 @@ def setup(cfg):
     if not os.path.exists(log_dir):
         os.makedirs(log_dir)
 
-    if cfg.model == "unet":
+    if cfg.model == "transformer":
         if method == "adaptive":
-            cfg.unet.out_dim = n_basis_fcns
-            unet_dict = cfg.my_transformer
-            unet_dict.num_classes = n_basis_fcns
+            transformer_dict = cfg.my_transformer
+            transformer_dict.num_classes = n_basis_fcns
         elif method == "mdn":
-            cfg.unet.out_dim = 5 * cfg.mdn_num_components
-            unet_dict = cfg.my_transformer
-            unet_dict.num_classes = 5 * cfg.mdn_num_components
-        model = hydra.utils.instantiate(unet_dict)
-        unet_dict.key = 456
-        unet_dict.in_dim = 2
-        suff_model = hydra.utils.instantiate(unet_dict)
+            transformer_dict = cfg.my_transformer
+            transformer_dict.num_classes = 5 * cfg.mdn_num_components
+        model = hydra.utils.instantiate(transformer_dict)
+        transformer_dict.key = 456
+        transformer_dict.in_dim = 2
+        suff_model = hydra.utils.instantiate(transformer_dict)
     else:
         layer_sizes = cfg.mlp.layer_sizes
         if method == "adaptive":

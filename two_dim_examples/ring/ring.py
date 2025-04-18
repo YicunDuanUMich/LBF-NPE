@@ -17,13 +17,13 @@ from setup import setup
 from utils import load_model, load_opt_state, save_model, save_opt_state
 
 
-# @hydra.main(version_base=None, config_path=".", config_name="two_moons_wavelet")
-def main():
-    with initialize(config_path="."):
-        cfg = compose(config_name="ring_complex")
+@hydra.main(version_base=None, config_path=".", config_name="ring")
+def main(cfg):
+    # with initialize(config_path="."):
+    #     cfg = compose(config_name="ring")
 
-    cfg.method = "mdn"
-    cfg.model = "unet"
+    # cfg.method = "mdn"
+    # cfg.model = "transformer"
 
     (
         step_fn,

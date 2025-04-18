@@ -25,13 +25,13 @@ from setup import generate_data_favi, setup
 from utils import save_model, save_opt_state
 
 
-# @hydra.main(version_base=None, config_path=".", config_name="two_moons_wavelet")
-def main():
-    with initialize(config_path="."):
-        cfg = compose(config_name="spiral")
+@hydra.main(version_base=None, config_path=".", config_name="transformer")
+def main(cfg):
+    # with initialize(config_path="."):
+    #     cfg = compose(config_name="spiral")
 
-    cfg.method = "adaptive"
-    cfg.model = "unet"
+    # cfg.method = "adaptive"
+    # cfg.model = "transformer"
 
     (
         step_fn,

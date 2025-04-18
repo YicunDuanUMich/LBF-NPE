@@ -31,7 +31,7 @@ def plot_point_spline(i, true_theta, true_y, my_spline, model, sigma=0.1):
     ax.plot(theta_grid, posterior, label="Exact", c="b")
     ax.axvline(true_theta[i], c="r")
     ax.legend()
-    plt.savefig("figs/post_plot_{}.png".format(i))
+    plt.savefig("figs/bspline_post_plot_{}.png".format(i))
 
 
 def plot_point_mdn(
@@ -63,4 +63,4 @@ def plot_point_mdn(
     ax.plot(theta_grid, posterior, label="Exact", c="b")
     ax.axvline(true_theta[i], c="r")
     ax.legend()
-    plt.savefig("figs/post_plot_{}.png".format(i))
+    plt.savefig("figs/mdn_post_plot_{}.png".format(i))

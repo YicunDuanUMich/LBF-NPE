@@ -67,7 +67,7 @@ def main(cfg):
             )
 
     # Create some plots for visualization
-    for j in range(10):
+    for j in range(theta.shape[0]):
         if kwargs["method"] == "bspline":
             plot_point_spline(j, theta, y, my_spline, model)
         elif kwargs["method"] == "mdn":

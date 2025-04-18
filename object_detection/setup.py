@@ -12,7 +12,6 @@ import matplotlib.pyplot as plt
 # from scipy.interpolate import BSpline
 import numpy as np
 import torch
-import torch.distributions as dist
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
@@ -40,6 +39,7 @@ import jax.random as jr
 import matplotlib.pyplot as plt
 import optax
 from network import UNet, VisionTransformer
+from numpyro import distributions as dist
 
 
 def generate(num_images):
@@ -170,8 +170,12 @@ def vmap_gradient_computation_suff(
 
 
 @eqx.filter_jit
-def vmap_gradient_computation_mdn(model, suff_model, theta, y, *args, **kwargs):
+def vmap_gradient_computation_mdn(model, suff_model, theta_raw, y, *args, **kwargs):
     key = kwargs["key"]
+
+    first_theta = theta_raw[:, 0, :]
+    second_theta = theta_raw[:, 1, :]
+
     to_vmap = functools.partial(model.__call__, key=key)
     params = jax.vmap(to_vmap)(y)
     n_comp = params.shape[-1] // 5
@@ -182,11 +186,6 @@ def vmap_gradient_computation_mdn(model, suff_model, theta, y, *args, **kwargs):
     sigmas = sigmas.reshape(-1, n_comp, 2)
     pis = pis.reshape(-1, n_comp)
 
-    # jax.debug.breakpoint()
-    # pis = einops.rearrange(pis, "b n_comp -> (b n_comp)")
-    # mus = einops.rearrange(mus, "b n_comp d -> (b n_comp) d")
-    # log_sigmas = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
-    # sigmas = jnp.clip(jnp.exp(sigmas), min=1e-6, max=1e6)
     reshaped = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
     cov_matrices = jax.vmap(lambda x: jnp.diag(x))(reshaped)
     cov_matrices = einops.rearrange(
@@ -196,9 +195,13 @@ def vmap_gradient_computation_mdn(model, suff_model, theta, y, *args, **kwargs):
     mixing_dist = dist.Categorical(probs=pis)
     component_dist = dist.MultivariateNormal(loc=mus, scale_tril=cov_matrices)
     mixture = dist.MixtureSameFamily(mixing_dist, component_dist)
-    eval_pts = theta
-    # jax.debug.breakpoint()
-    return -1 * mixture.log_prob(eval_pts).mean()
+    eval_pts1 = first_theta
+    eval_pts2 = second_theta
+
+    loss_first = -1 * mixture.log_prob(eval_pts1).mean()
+    loss_second = -1 * mixture.log_prob(eval_pts2).mean()
+
+    return loss_first + loss_second
 
 
 @eqx.filter_jit
@@ -212,7 +215,8 @@ def make_step(
     suff_optimizer,
     suff_opt_state,
     key,
-    n_pts,
+    method="adaptive",
+    n_pts=20,
     eval_pts=None,
 ):
     loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation)(
@@ -240,6 +244,7 @@ def make_step_suff(
     suff_optimizer,
     suff_opt_state,
     key,
+    method,
     n_pts,
     eval_pts=None,
 ):
@@ -291,10 +296,9 @@ def make_step_mdn(
     model = eqx.apply_updates(model, updates)
     key = jr.split(key)[0]
 
-    return model, suff_model, opt_state, suff_opt_state, loss_value, 0.0, key
+    return model, suff_model, opt_state, suff_opt_state, loss_value, key
 
 
-# @eqx.filter_jit
 def step_method(
     key,
     model,
@@ -308,8 +312,8 @@ def step_method(
     eval_pts=None,
 ):
 
-    k1 = 1000
-    k2 = 1000
+    k1 = 100
+    k2 = 100
 
     for _ in range(k1):
         locs, images = generate(32)
@@ -377,7 +381,7 @@ def step_method_mdn(
 ):
 
     locs, images = generate(32)
-    model, suff_model, opt_state, suff_opt_state, loss_value, key = make_step(
+    model, suff_model, opt_state, suff_opt_state, loss_value, key = make_step_mdn(
         model,
         suff_model,
         locs,
@@ -392,9 +396,9 @@ def step_method_mdn(
         eval_pts,
     )
     key = jr.split(key)[0]
-    print(loss_value)
 
     return (
+        key,
         model,
         optimizer,
         opt_state,
@@ -402,15 +406,14 @@ def step_method_mdn(
         suff_optimizer,
         suff_opt_state,
         loss_value,
-        key,
+        locs,
+        images,
     )
 
 
 def setup(cfg):
 
     seed = cfg.seed
-    # os.environ["CUDA_VISIBLE_DEVICES"] = str("7")  # comment this out if on CPU
-
     key = jr.key(seed)
     key, model_key = jax.random.split(key, 2)
 
@@ -429,16 +432,13 @@ def setup(cfg):
 
     if cfg.model == "unet":
         if method == "adaptive":
-            cfg.unet.out_dim = n_basis_fcns
             unet_dict = cfg.my_image_net
             unet_dict.num_classes = n_basis_fcns
         elif method == "mdn":
-            cfg.unet.out_dim = 5 * cfg.mdn_num_components
             unet_dict = cfg.my_image_net
             unet_dict.num_classes = 5 * cfg.mdn_num_components
         model = hydra.utils.instantiate(unet_dict)
         suff_net_dict = cfg.my_transformer
-        suff_net_dict.out_dim = n_basis_fcns
         suff_net_dict.num_classes = n_basis_fcns
         suff_model = hydra.utils.instantiate(suff_net_dict)
     else:
@@ -459,7 +459,6 @@ def setup(cfg):
         step_fn = partial(
             step_method,
             method="adaptive",
-            breaks=None,
             n_pts=n_pts_integral,
             eval_pts=eval_pts,
         )
@@ -467,7 +466,6 @@ def setup(cfg):
         step_fn = partial(
             step_method_mdn,
             method="mdn",
-            breaks=None,
             n_pts=n_pts_integral,
             eval_pts=eval_pts,
         )
@@ -484,6 +482,7 @@ def setup(cfg):
         "logger_string": logger_string,
         "log_dir": log_dir,
         "log_freq": log_freq,
+        "method": method,
     }
 
     adj_step_fn = functools.partial(step_fn, n_pts=n_pts_integral, eval_pts=eval_pts)

@@ -37,6 +37,7 @@ import matplotlib.pyplot as plt
 import optax
 from network import UNet, VisionTransformer
 from setup import setup
+from utils import save_model, save_opt_state
 
 # from scipy.interpolate import BSpline as ScipyBSpline
 from splinex.splinex import BSpline, DeclanBSpline
@@ -48,6 +49,8 @@ from splinex.splinex.utils import clamp_ctrls, compute_knots
 def main():
     with initialize(version_base=None, config_path="."):
         cfg = compose(config_name="object_detection")
+
+    cfg.method = "mdn"
 
     (
         step_function,
@@ -62,8 +65,13 @@ def main():
     ) = setup(cfg)
 
     losses = []
+    log_dir = kwargs["log_dir"]
+    logger_string = kwargs["logger_string"]
+    log_freq = kwargs["log_freq"]
+
     for i in range(100000):
         (
+            key,
             model,
             optimizer,
             opt_state,
@@ -71,21 +79,31 @@ def main():
             suff_optimizer,
             suff_opt_state,
             loss_value,
-            key,
+            theta,
+            y,
         ) = step_function(
+            key,
             model,
             optimizer,
             opt_state,
             suff_model,
             suff_optimizer,
             suff_opt_state,
-            None,
-            key,
         )
         losses.append(loss_value)
 
         if i % 1 == 0:
             print(f"Step {i}, Loss: {loss_value}")
+
+        # Log the model
+        if (i + 1) % log_freq == 0:
+            np.save(f"{log_dir}/{logger_string}_losses.npy", np.array(losses))
+            save_model(model, f"{log_dir}/{logger_string}_model.obj")
+            save_opt_state(
+                optimizer, opt_state, i, f"{log_dir}/{logger_string}_state.obj"
+            )
+
+            plot_point(theta, y, model, suff_model, key, **kwargs)
 
 
 if __name__ == "__main__":

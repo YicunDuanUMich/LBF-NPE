@@ -1,6 +1,6 @@
 import os
 
-os.environ["CUDA_VISIBLE_DEVICES"] = "2"
+os.environ["CUDA_VISIBLE_DEVICES"] = "7"
 import functools
 import sys
 
@@ -30,6 +30,7 @@ sys.path.append("../")
 import math
 
 import equinox as eqx
+import hydra
 import jax
 import jax.numpy as jnp
 import jax.random as jr
@@ -47,11 +48,12 @@ from splinex.splinex.utils import clamp_ctrls, compute_knots
 # jax.config.update("jax_disable_jit", True)
 
 
-def main():
-    with initialize(version_base=None, config_path="."):
-        cfg = compose(config_name="object_detection")
+@hydra.main(version_base=None, config_path=".", config_name="object_detection")
+def main(cfg):
+    # with initialize(version_base=None, config_path="."):
+    #     cfg = compose(config_name="object_detection")
 
-    cfg.method = "adaptive"
+    # cfg.method = "adaptive"
 
     (
         step_function,

@@ -428,17 +428,17 @@ def setup(cfg):
     if not os.path.exists(log_dir):
         os.makedirs(log_dir)
 
-    if cfg.model == "unet":
+    if cfg.model == "transformer":
         if method == "adaptive":
-            unet_dict = cfg.my_image_net
-            unet_dict.scale = 1000.0
-            unet_dict.num_classes = n_basis_fcns
+            transformer_dict = cfg.my_image_net
+            transformer_dict.scale = 1000.0
+            transformer_dict.num_classes = n_basis_fcns
         elif method == "mdn":
-            unet_dict = cfg.my_image_net
-            unet_dict.scale = 1.0
-            unet_dict.num_classes = 5 * cfg.mdn_num_components
+            transformer_dict = cfg.my_image_net
+            transformer_dict.scale = 1.0
+            transformer_dict.num_classes = 5 * cfg.mdn_num_components
 
-        model = hydra.utils.instantiate(unet_dict)
+        model = hydra.utils.instantiate(transformer_dict)
         suff_net_dict = cfg.my_transformer
         suff_net_dict.num_classes = n_basis_fcns
         suff_model = hydra.utils.instantiate(suff_net_dict)

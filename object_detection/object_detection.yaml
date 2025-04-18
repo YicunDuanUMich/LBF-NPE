@@ -1,7 +1,7 @@
 seed: 123
 n_pixel: 16
 n_grid_points: 1600
-model: 'unet'
+model: 'transformer'
 method: 'adaptive'
 
 

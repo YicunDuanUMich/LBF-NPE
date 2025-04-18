@@ -25,7 +25,7 @@ from setup import generate_data_favi, setup
 from utils import save_model, save_opt_state
 
 
-@hydra.main(version_base=None, config_path=".", config_name="transformer")
+@hydra.main(version_base=None, config_path=".", config_name="spiral")
 def main(cfg):
     # with initialize(config_path="."):
     #     cfg = compose(config_name="spiral")

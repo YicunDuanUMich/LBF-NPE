@@ -50,7 +50,7 @@ def main():
     with initialize(version_base=None, config_path="."):
         cfg = compose(config_name="object_detection")
 
-    cfg.method = "mdn"
+    cfg.method = "adaptive"
 
     (
         step_function,

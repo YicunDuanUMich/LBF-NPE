@@ -450,8 +450,8 @@ def setup(cfg):
     all_vals = jnp.array(all_vals.numpy())
     eval_pts = all_vals
 
-    optimizer = optax.adamw(learning_rate=1e-5)
-    suff_optimizer = optax.adamw(1e-5)
+    optimizer = optax.adamw(learning_rate=1e-3)
+    suff_optimizer = optax.adamw(1e-3)
     opt_state = optimizer.init(eqx.filter(model, eqx.is_inexact_array))
     suff_opt_state = suff_optimizer.init(eqx.filter(suff_model, eqx.is_inexact_array))
 

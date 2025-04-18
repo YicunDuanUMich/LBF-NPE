@@ -80,10 +80,7 @@ def plot_point(i, theta, y, model, suff_model, key, **kwargs):
         densities = mixture.log_prob(reshaped_eval_pts)
         densities = jnp.exp(densities).T
     elif method == "adaptive":
-        # First object
-        # repeated_eval_points = jnp.concatenate([eval_pts, eval_pts], axis=-1)
         to_vmap = functools.partial(suff_model.__call__, key=key)
-        # bvec = jax.vmap(to_vmap)(repeated_eval_points)
         bvec = jax.vmap(to_vmap)(eval_pts)
 
         to_vmap2 = functools.partial(model.__call__, key=key)
@@ -95,7 +92,7 @@ def plot_point(i, theta, y, model, suff_model, key, **kwargs):
         exped = einops.rearrange(
             exped, "b (d1 d2) -> b d1 d2", d1=n_grid_points, d2=n_grid_points
         )
-        densities = exped[i]
+        densities = exped
 
     for i in range(densities.shape[0]):
         density = densities[i]
@@ -115,7 +112,7 @@ def plot_point(i, theta, y, model, suff_model, key, **kwargs):
         # Plot the true object locations
         loc1 = theta[i][:, 0]
         loc2 = theta[i][:, 1]
-        ax[0, 0].scatter(loc2, loc1, c="r", s=100, label="True Object Locations")
-        ax[0, 1].scatter(loc2, loc1, c="r", s=100, label="True Object Locations")
+        # ax[0, 0].scatter(loc2, loc1, c="r", s=100, label="True Object Locations")
+        # ax[0, 1].scatter(loc2, loc1, c="r", s=100, label="True Object Locations")
 
     plt.savefig(f"detection_{i}.png")

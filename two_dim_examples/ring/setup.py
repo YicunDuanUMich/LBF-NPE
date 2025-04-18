@@ -38,7 +38,7 @@ def generate_data_favi(n_pts, return_theta=False, **kwargs):
     prior = D.Uniform(torch.tensor([-1.0, -1.0]), torch.tensor([1.0, 1.0]))
     theta = prior.sample((n_pts,))
 
-    r = torch.abs(theta[:, 0] - theta[:, 1])
+    r = torch.sum(torch.square(theta), dim=-1)
     sigma = 0.1
     x = D.Normal(r, sigma).sample()
     if return_theta:
@@ -147,36 +147,6 @@ def vmap_suff_gradient_computation(
     return loss
 
 
-# @eqx.filter_jit
-# def vmap_gradient_computation_mdn(model, theta, y):
-#     params = jax.vmap(model)(y)
-#     n_comp = params.shape[-1] // 5
-#     mus = params[..., : 2 * n_comp]
-#     sigmas = jnp.exp(params[..., 2 * n_comp : 4 * n_comp])
-#     pis = jax.nn.softmax(params[..., 4 * n_comp :])
-#     mus = mus.reshape(-1, n_comp, 2)
-#     sigmas = sigmas.reshape(-1, n_comp, 2)
-#     pis = pis.reshape(-1, n_comp)
-
-#     # jax.debug.breakpoint()
-#     # pis = einops.rearrange(pis, "b n_comp -> (b n_comp)")
-#     # mus = einops.rearrange(mus, "b n_comp d -> (b n_comp) d")
-#     # log_sigmas = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
-#     # sigmas = jnp.clip(jnp.exp(sigmas), min=1e-6, max=1e6)
-#     reshaped = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
-#     cov_matrices = jax.vmap(lambda x: jnp.diag(x))(reshaped)
-#     cov_matrices = einops.rearrange(
-#         cov_matrices, "(b n_comp) d1 d2 -> b n_comp d1 d2", n_comp=n_comp
-#     )
-
-#     mixing_dist = dist.Categorical(probs=pis)
-#     component_dist = dist.MultivariateNormal(loc=mus, scale_tril=cov_matrices)
-#     mixture = dist.MixtureSameFamily(mixing_dist, component_dist)
-#     eval_pts = theta
-#     # jax.debug.breakpoint()
-#     return -1 * mixture.log_prob(eval_pts).mean()
-
-
 @eqx.filter_jit
 def vmap_gradient_computation_mdn(model, suff_model, theta, y, *args, **kwargs):
     key = kwargs["key"]
@@ -264,12 +234,11 @@ def make_step_suff(
     suff_optimizer,
     suff_opt_state,
     key,
-    method="adaptive",
+    method="wavelet",
     breaks=None,
     n_pts=20,
     eval_pts=None,
 ):
-    assert method == "adaptive", "Method must be 'adaptive' for this function."
     # Take a gradient step for the sufficient statistic model
     loss_value2, grads = eqx.filter_value_and_grad(vmap_suff_gradient_computation)(
         suff_model, model, theta, y, breaks, key, n_pts, eval_pts
@@ -364,7 +333,7 @@ def step_method(
     suff_model,
     suff_optimizer,
     suff_opt_state,
-    method="adaptive",
+    method="wavelet",
     breaks=None,
     n_pts=20,
     eval_pts=None,
@@ -419,7 +388,6 @@ def step_method(
                 eval_pts,
             )
         )
-        key = jr.split(key)[0]
         print(f"Step, Loss: {loss_value1+loss_value2}")
 
     return (
@@ -515,19 +483,17 @@ def setup(cfg):
     if not os.path.exists(log_dir):
         os.makedirs(log_dir)
 
-    if cfg.model == "unet":
+    if cfg.model == "transformer":
         if method == "adaptive":
-            cfg.unet.out_dim = n_basis_fcns
-            unet_dict = cfg.my_transformer
-            unet_dict.num_classes = n_basis_fcns
+            transformer_dict = cfg.my_transformer
+            transformer_dict.num_classes = n_basis_fcns
         elif method == "mdn":
-            cfg.unet.out_dim = 5 * cfg.mdn_num_components
-            unet_dict = cfg.my_transformer
-            unet_dict.num_classes = 5 * cfg.mdn_num_components
-        model = hydra.utils.instantiate(unet_dict)
-        unet_dict.key = 456
-        unet_dict.in_dim = 2
-        suff_model = hydra.utils.instantiate(unet_dict)
+            transformer_dict = cfg.my_transformer
+            transformer_dict.num_classes = 5 * cfg.mdn_num_components
+        model = hydra.utils.instantiate(transformer_dict)
+        transformer_dict.key = 456
+        transformer_dict.in_dim = 2
+        suff_model = hydra.utils.instantiate(transformer_dict)
     else:
         layer_sizes = cfg.mlp.layer_sizes
         if method == "adaptive":

@@ -1,31 +1,8 @@
 seed: 123
 device: 'cuda:0'
 interval_partition_size: 100
-model: 'unet'
+model: 'transformer'
 method: 'adaptive'
-
-unet:
-  _target_: network.UNet
-  data_shape: [1, 2, 2]
-  is_biggan: false
-  dim_mults:
-    - 1
-    - 1
-    - 1
-  hidden_size: 32
-  out_dim: 400
-  heads: 4
-  dim_head: 64
-  dropout_rate: 0.3
-  num_res_blocks: 2
-  attn_resolutions:
-    - 4
-    - 8
-    - 16
-  key: 123
-
-mlp:
-  layer_sizes: [1, 1024, 1024, 1024]
 
 
 my_transformer:

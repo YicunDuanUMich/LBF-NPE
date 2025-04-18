@@ -23,7 +23,7 @@ def main():
         cfg = compose(config_name="bands_simple")
 
     cfg.method = "mdn"
-    cfg.model = "unet"
+    cfg.model = "transformer"
 
     (
         step_fn,

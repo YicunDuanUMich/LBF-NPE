@@ -312,18 +312,6 @@ def setup(cfg):
     n_grid_points = 1600
     n_basis_fcns = 20
 
-    data_shape = (1, 16, 16)
-    is_biggan = False
-    dim_mults = [1, 1, 1]
-    hidden_size = 32
-    out_dim = n_basis_fcns
-    heads = 4
-    dim_head = 64
-    dropout_rate = 0.3
-    num_res_blocks = 2
-    attn_resolutions = [4, 8, 16]
-    final_activation = None
-
     model = hydra.utils.instantiate(cfg.my_image_net)
 
     suff_model = hydra.utils.instantiate(cfg.my_transformer)

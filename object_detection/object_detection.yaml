@@ -26,6 +26,7 @@ my_image_net:
   dropout_rate: 0.0
   num_classes: 20
   key: 123
+  scale: 1000
 
 
 mdn_num_components: 10

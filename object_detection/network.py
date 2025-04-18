@@ -190,6 +190,7 @@ class MyImageTransformer(eqx.Module):
     mlp1: eqx.nn.Sequential
     mlp2: eqx.nn.Sequential
     num_layers: int
+    scale: float
 
     def __init__(
         self,
@@ -201,12 +202,14 @@ class MyImageTransformer(eqx.Module):
         dropout_rate: float,
         num_classes: int,
         key: int,
+        scale: float = 1.0,
     ):
         key = jax.random.PRNGKey(key)
         key1, key2, key3, key4, key5 = jr.split(key, 5)
         self.mlp1 = CNN(key1)
 
         self.num_layers = num_layers
+        self.scale = scale
 
         self.attention_blocks = [
             AttentionBlock(embedding_dim, hidden_dim, num_heads, dropout_rate, key4)
@@ -236,7 +239,7 @@ class MyImageTransformer(eqx.Module):
         x = x.reshape(-1)
         x = self.mlp2(x)
 
-        return x / 1024
+        return x / self.scale
 
 
 class VisionTransformer(eqx.Module):

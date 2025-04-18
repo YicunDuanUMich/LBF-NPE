@@ -433,10 +433,13 @@ def setup(cfg):
     if cfg.model == "unet":
         if method == "adaptive":
             unet_dict = cfg.my_image_net
+            unet_dict.scale = 1000.0
             unet_dict.num_classes = n_basis_fcns
         elif method == "mdn":
             unet_dict = cfg.my_image_net
+            unet_dict.scale = 1.0
             unet_dict.num_classes = 5 * cfg.mdn_num_components
+
         model = hydra.utils.instantiate(unet_dict)
         suff_net_dict = cfg.my_transformer
         suff_net_dict.num_classes = n_basis_fcns

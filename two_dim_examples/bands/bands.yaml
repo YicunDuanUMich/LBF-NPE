@@ -4,6 +4,8 @@ interval_partition_size: 100
 model: 'transformer'
 method: 'adaptive'
 
+mlp:
+  layer_sizes: [1, 1024, 1024, 1024]
 
 my_transformer:
   _target_: network.MyTransformer

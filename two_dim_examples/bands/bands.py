@@ -1,7 +1,6 @@
 import os
 
-os.environ["JAX_DEBUG"] = "1"
-os.environ["CUDA_VISIBLE_DEVICES"] = "4"
+os.environ["CUDA_VISIBLE_DEVICES"] = "0"
 # import jax
 # jax.config.update("jax_disable_jit", True)
 
@@ -22,8 +21,8 @@ def main(cfg):
     # with initialize(config_path="."):
     #     cfg = compose(config_name="bands")
 
-    # cfg.method = "mdn"
-    # cfg.model = "transformer"
+    cfg.method = "mdn"
+    cfg.model = "mlp"
 
     (
         step_fn,

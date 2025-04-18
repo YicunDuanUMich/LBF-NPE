@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 # from scipy.interpolate import BSpline
 import numpy as np
 import torch
+import torch.distributions as dist
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
@@ -28,6 +29,9 @@ from torch.distributions.multinomial import Multinomial
 sys.path.append("../")
 import math
 
+# from scipy.interpolate import BSpline as ScipyBSpline
+from functools import partial
+
 import equinox as eqx
 import hydra
 import jax
@@ -36,10 +40,6 @@ import jax.random as jr
 import matplotlib.pyplot as plt
 import optax
 from network import UNet, VisionTransformer
-
-# from scipy.interpolate import BSpline as ScipyBSpline
-from splinex.splinex import BSpline, DeclanBSpline
-from splinex.splinex.utils import clamp_ctrls, compute_knots
 
 
 def generate(num_images):
@@ -96,7 +96,7 @@ def one_hot_nearest_index(grid: jnp.ndarray, values: jnp.ndarray) -> jnp.ndarray
 
 @eqx.filter_jit
 def vmap_gradient_computation(
-    model, suff_model, theta_raw, y, my_spline, key, n_pts, eval_pts=None
+    model, suff_model, theta_raw, y, key, n_pts, eval_pts=None
 ):
     # Eval pts for Monte Carlo integration
     n_eval_pts = 20000
@@ -133,7 +133,7 @@ def vmap_gradient_computation(
 
 @eqx.filter_jit
 def vmap_gradient_computation_suff(
-    suff_model, model, theta_raw, y, my_spline, key, n_pts, eval_pts=None
+    suff_model, model, theta_raw, y, key, n_pts, eval_pts=None
 ):
 
     # Eval pts for Monte Carlo integration
@@ -170,12 +170,43 @@ def vmap_gradient_computation_suff(
 
 
 @eqx.filter_jit
+def vmap_gradient_computation_mdn(model, suff_model, theta, y, *args, **kwargs):
+    key = kwargs["key"]
+    to_vmap = functools.partial(model.__call__, key=key)
+    params = jax.vmap(to_vmap)(y)
+    n_comp = params.shape[-1] // 5
+    mus = params[..., : 2 * n_comp]
+    sigmas = jnp.exp(params[..., 2 * n_comp : 4 * n_comp])
+    pis = jax.nn.softmax(params[..., 4 * n_comp :])
+    mus = mus.reshape(-1, n_comp, 2)
+    sigmas = sigmas.reshape(-1, n_comp, 2)
+    pis = pis.reshape(-1, n_comp)
+
+    # jax.debug.breakpoint()
+    # pis = einops.rearrange(pis, "b n_comp -> (b n_comp)")
+    # mus = einops.rearrange(mus, "b n_comp d -> (b n_comp) d")
+    # log_sigmas = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
+    # sigmas = jnp.clip(jnp.exp(sigmas), min=1e-6, max=1e6)
+    reshaped = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
+    cov_matrices = jax.vmap(lambda x: jnp.diag(x))(reshaped)
+    cov_matrices = einops.rearrange(
+        cov_matrices, "(b n_comp) d1 d2 -> b n_comp d1 d2", n_comp=n_comp
+    )
+
+    mixing_dist = dist.Categorical(probs=pis)
+    component_dist = dist.MultivariateNormal(loc=mus, scale_tril=cov_matrices)
+    mixture = dist.MixtureSameFamily(mixing_dist, component_dist)
+    eval_pts = theta
+    # jax.debug.breakpoint()
+    return -1 * mixture.log_prob(eval_pts).mean()
+
+
+@eqx.filter_jit
 def make_step(
     model,
     suff_model,
     theta,
     y,
-    my_spline,
     optimizer,
     opt_state,
     suff_optimizer,
@@ -185,7 +216,7 @@ def make_step(
     eval_pts=None,
 ):
     loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation)(
-        model, suff_model, theta, y, my_spline, key, n_pts, eval_pts
+        model, suff_model, theta, y, key, n_pts, eval_pts
     )
 
     updates, opt_state = optimizer.update(
@@ -204,7 +235,6 @@ def make_step_suff(
     suff_model,
     theta,
     y,
-    my_spline,
     optimizer,
     opt_state,
     suff_optimizer,
@@ -214,7 +244,7 @@ def make_step_suff(
     eval_pts=None,
 ):
     loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation_suff)(
-        suff_model, model, theta, y, my_spline, key, n_pts, eval_pts
+        suff_model, model, theta, y, key, n_pts, eval_pts
     )
 
     updates, suff_opt_state = suff_optimizer.update(
@@ -227,18 +257,55 @@ def make_step_suff(
     return model, suff_model, opt_state, suff_opt_state, loss_value, key
 
 
+@eqx.filter_jit
+def make_step_mdn(
+    model,
+    suff_model,
+    theta,
+    y,
+    optimizer,
+    opt_state,
+    suff_optimizer,
+    suff_opt_state,
+    key,
+    method="mdn",
+    n_pts=20,
+    eval_pts=None,
+):
+
+    assert method == "mdn", "Method must be 'mdn' for this function."
+    # Take a gradient step for the parameter model
+    loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation_mdn)(
+        model,
+        suff_model,
+        theta,
+        y,
+        key=key,
+        n_pts=n_pts,
+        eval_pts=eval_pts,
+    )
+
+    updates, opt_state = optimizer.update(
+        grads, opt_state, eqx.filter(model, eqx.is_array)
+    )
+    model = eqx.apply_updates(model, updates)
+    key = jr.split(key)[0]
+
+    return model, suff_model, opt_state, suff_opt_state, loss_value, 0.0, key
+
+
 # @eqx.filter_jit
-def step_fn(
+def step_method(
+    key,
     model,
     optimizer,
     opt_state,
     suff_model,
     suff_optimizer,
     suff_opt_state,
-    my_spline,
-    key,
-    n_pts,
-    eval_pts,
+    method="mdn",
+    n_pts=20,
+    eval_pts=None,
 ):
 
     k1 = 1000
@@ -251,17 +318,17 @@ def step_fn(
             suff_model,
             locs,
             images,
-            None,  # my_spline,
             optimizer,
             opt_state,
             suff_optimizer,
             suff_opt_state,
             key,
+            method,
             n_pts,
             eval_pts,
         )
         key = jr.split(key)[0]
-        print(loss_value)
+        print(f"Step, Loss: {loss_value}")
 
     for _ in range(k2):
         locs, images = generate(32)
@@ -270,21 +337,63 @@ def step_fn(
             suff_model,
             locs,
             images,
-            None,  # my_spline,
             optimizer,
             opt_state,
             suff_optimizer,
             suff_opt_state,
             key,
+            method,
             n_pts,
             eval_pts,
         )
         key = jr.split(key)[0]
-        print(loss_value)
+        print(f"Step, Loss: {loss_value}")
 
-    # model, opt_state, loss, key = make_step(
-    #     model, locs, images, my_spline, optimizer, opt_state, key
-    # )
+    return (
+        key,
+        model,
+        optimizer,
+        opt_state,
+        suff_model,
+        suff_optimizer,
+        suff_opt_state,
+        loss_value,
+        locs,
+        images,
+    )
+
+
+def step_method_mdn(
+    key,
+    model,
+    optimizer,
+    opt_state,
+    suff_model,
+    suff_optimizer,
+    suff_opt_state,
+    method="mdn",
+    n_pts=20,
+    eval_pts=None,
+):
+
+    locs, images = generate(32)
+    model, suff_model, opt_state, suff_opt_state, loss_value, key = make_step(
+        model,
+        suff_model,
+        locs,
+        images,
+        optimizer,
+        opt_state,
+        suff_optimizer,
+        suff_opt_state,
+        key,
+        method,
+        n_pts,
+        eval_pts,
+    )
+    key = jr.split(key)[0]
+    print(loss_value)
+
     return (
         model,
         optimizer,
@@ -309,52 +418,75 @@ def setup(cfg):
     max_val = cfg.n_pixel
     nknots = 60
     degree = 3
-    n_grid_points = 1600
-    n_basis_fcns = 20
+    n_pts_integral = 1600
+    n_basis_fcns = 50
+    method = cfg.method
 
-    model = hydra.utils.instantiate(cfg.my_image_net)
+    logger_string = cfg.logger_string
+    log_dir = cfg.log_dir
+    if not os.path.exists(log_dir):
+        os.makedirs(log_dir)
 
-    suff_model = hydra.utils.instantiate(cfg.my_transformer)
+    if cfg.model == "unet":
+        if method == "adaptive":
+            cfg.unet.out_dim = n_basis_fcns
+            unet_dict = cfg.my_image_net
+            unet_dict.num_classes = n_basis_fcns
+        elif method == "mdn":
+            cfg.unet.out_dim = 5 * cfg.mdn_num_components
+            unet_dict = cfg.my_image_net
+            unet_dict.num_classes = 5 * cfg.mdn_num_components
+        model = hydra.utils.instantiate(unet_dict)
+        suff_net_dict = cfg.my_transformer
+        suff_net_dict.out_dim = n_basis_fcns
+        suff_net_dict.num_classes = n_basis_fcns
+        suff_model = hydra.utils.instantiate(suff_net_dict)
+    else:
+        raise ValueError("Model not supported")
 
-    lr = cfg.lr
-    # dropout_rate = 0.1
-    beta1 = cfg.beta1
-    beta2 = cfg.beta2
-
-    dummy_grid = jnp.linspace(0, 16, n_grid_points)
+    dummy_grid = jnp.linspace(0, 16, n_pts_integral)
     vals = torch.tensor(np.array(dummy_grid))
     all_vals = torch.cartesian_prod(vals, vals)
     all_vals = jnp.array(all_vals.numpy())
     eval_pts = all_vals
 
-    optimizer = optax.adamw(
-        learning_rate=1e-5,
-        b1=beta1,
-        b2=beta2,
-    )
+    optimizer = optax.adamw(learning_rate=1e-5)
     suff_optimizer = optax.adamw(1e-5)
-
     opt_state = optimizer.init(eqx.filter(model, eqx.is_inexact_array))
     suff_opt_state = suff_optimizer.init(eqx.filter(suff_model, eqx.is_inexact_array))
 
-    my_spline = DeclanBSpline(
-        min_val=min_val,
-        max_val=max_val,
-        nknots=nknots,
-        n_grid_points=n_grid_points,
-        degree=degree,
-    )
+    if method == "adaptive":
+        step_fn = partial(
+            step_method,
+            method="adaptive",
+            breaks=None,
+            n_pts=n_pts_integral,
+            eval_pts=eval_pts,
+        )
+    elif method == "mdn":
+        step_fn = partial(
+            step_method_mdn,
+            method="mdn",
+            breaks=None,
+            n_pts=n_pts_integral,
+            eval_pts=eval_pts,
+        )
+
+    log_freq = 5000 if method == "mdn" else 5
 
     kwargs = {
         "min_val": min_val,
         "max_val": max_val,
         "nknots": nknots,
         "degree": degree,
-        "n_grid_points": n_grid_points,
+        "n_pts_integral": n_pts_integral,
         "eval_pts": eval_pts,
+        "logger_string": logger_string,
+        "log_dir": log_dir,
+        "log_freq": log_freq,
     }
 
-    adj_step_fn = functools.partial(step_fn, n_pts=n_grid_points, eval_pts=eval_pts)
+    adj_step_fn = functools.partial(step_fn, n_pts=n_pts_integral, eval_pts=eval_pts)
 
     return (
         adj_step_fn,

@@ -419,6 +419,7 @@ def step_method(
                 eval_pts,
             )
         )
+        key = jr.split(key)[0]
         print(f"Step, Loss: {loss_value1+loss_value2}")
 
     return (

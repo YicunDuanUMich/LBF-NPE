@@ -1,11 +1,9 @@
 seed: 123
 n_pixel: 16
 n_grid_points: 1600
+model: 'unet'
+method: 'adaptive'
 
-
-lr: 0.0001
-beta1: 0.9
-beta2: 0.999
 
 my_transformer:
   _target_: network.MyTransformer
@@ -28,3 +26,11 @@ my_image_net:
   dropout_rate: 0.0
   num_classes: 20
   key: 123
+
+
+mdn_num_components: 10
+
+# Logging info
+timestamp: ${now:%Y-%m-%d-%H-%M-%S}
+log_dir: logs
+logger_string: ${method}_${model}_${timestamp}

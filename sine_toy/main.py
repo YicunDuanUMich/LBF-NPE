@@ -44,7 +44,7 @@ from splinex.splinex.utils import clamp_ctrls, compute_knots
 def main(cfg):
     # with initialize(config_path="."):
     #     cfg = compose(config_name="sine")
-    cfg.method = "mdn"
+    # cfg.method = "mdn"
     step_fn, key, model, my_spline, optimizer, opt_state, device, kwargs = setup(cfg)
     losses = []
     log_dir = kwargs["log_dir"]

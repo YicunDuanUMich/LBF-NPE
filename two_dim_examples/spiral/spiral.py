@@ -1,7 +1,7 @@
 import os
 
 os.environ["JAX_DEBUG"] = "1"
-os.environ["CUDA_VISIBLE_DEVICES"] = "4"
+os.environ["CUDA_VISIBLE_DEVICES"] = "7"
 # import jax
 # jax.config.update("jax_disable_jit", True)
 

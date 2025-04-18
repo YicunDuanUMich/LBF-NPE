@@ -1,8 +1,5 @@
-import os
-
-os.environ["JAX_DEBUG"] = "1"
-os.environ["CUDA_VISIBLE_DEVICES"] = "4"
 import math
+import os
 import sys
 
 import einops

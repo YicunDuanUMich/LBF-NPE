@@ -1,7 +1,5 @@
-import os
-
-os.environ["CUDA_VISIBLE_DEVICES"] = "2"
 import functools
+import os
 import sys
 
 import einops

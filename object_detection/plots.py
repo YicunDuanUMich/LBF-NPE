@@ -112,7 +112,7 @@ def plot_point(i, theta, y, model, suff_model, key, **kwargs):
         # Plot the true object locations
         loc1 = theta[i][:, 0]
         loc2 = theta[i][:, 1]
-        # ax[0, 0].scatter(loc2, loc1, c="r", s=100, label="True Object Locations")
-        # ax[0, 1].scatter(loc2, loc1, c="r", s=100, label="True Object Locations")
+        ax[0, 0].scatter(loc2, loc1, c="r", s=10, label="True Object Locations")
+        ax[0, 1].scatter(loc2, loc1, c="r", s=10, label="True Object Locations")
 
     plt.savefig(f"detection_{i}.png")

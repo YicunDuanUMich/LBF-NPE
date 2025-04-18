@@ -236,7 +236,7 @@ class MyImageTransformer(eqx.Module):
         x = x.reshape(-1)
         x = self.mlp2(x)
 
-        return x
+        return x / 1024
 
 
 class VisionTransformer(eqx.Module):

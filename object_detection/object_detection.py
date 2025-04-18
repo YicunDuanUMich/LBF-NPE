@@ -36,6 +36,7 @@ import jax.random as jr
 import matplotlib.pyplot as plt
 import optax
 from network import UNet, VisionTransformer
+from plots import plot_point
 from setup import setup
 from utils import save_model, save_opt_state
 

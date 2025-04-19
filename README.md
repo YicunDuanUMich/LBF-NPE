@@ -36,6 +36,12 @@ To run a given experiment, navigate to the folder. It's ad hoc right now, I have
 
 Ideally, there is a 4th example based on BLISS that uses B-Spline and MDN to estimate redshift posteriors. We were fiddling with this in the `old/redshift` folder, but this is now integrated into `bliss` so you can ignore the `old/redshift` folder. I'll keep working on this experiment for now, as there's a bit more work to do.
 
+All the experiments should be able to be run from the main script. Figures and model weights should be logged to a `logs` folder within each directory; these are timestamped, so the size of the weights could add up quickly if you do many runs, so watch out. We also add information about the method (`adaptive` or `mdn`) and network (`transformer` or `mlp`) is also added to the log string.
+
+Choosing a GPU in JAX seems a bit less straightforward than in `torch` to me. By default, it just uses all GPUs available. I've only added functionality to choose a GPU at the top of the main script in each directory via the `os.environ["CUDA_VISIBLE_DEVICES"] = "7"` environment variable. There's probably a better way to do this.
+
+
+
 
 
 

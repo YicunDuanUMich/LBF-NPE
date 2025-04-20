@@ -116,4 +116,4 @@ def plot_point(
         # ax[0,2].axvline(true_theta[i][0], c='r')
 
         ax[1, 3].remove()
-        plt.savefig("figs/bands_{}_plot_{}.png".format(logger_string, i))
+        plt.savefig("figs/ring_{}_plot_{}.png".format(logger_string, i))

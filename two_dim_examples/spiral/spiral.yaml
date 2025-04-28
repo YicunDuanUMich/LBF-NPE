@@ -1,28 +1,65 @@
-seed: 123
-device: 'cuda:0'
-interval_partition_size: 100
-model: 'transformer'
-method: 'adaptive'
+seed: 7272
+batch_size: 1024
+val_batch_size: 1024
+total_steps: 100
 
-mlp:
-  layer_sizes: [1, 1024, 1024, 1024]
+# for adaptive method
+adaptive_interval_partition_size: 100
+adaptive_n_basis_fcns: 20
+adaptive_k1: 1000
+adaptive_k2: 1000
+
+# for mdn
+mdn_num_components: 10
+
+# get these two terms in command line
+model: null
+method: null
+
+# logging info
+timestamp: ${now:%Y-%m-%d-%H-%M-%S}
+log_dir: logs
+exp_name: exp_04-28-6
+logger_string: ${method}_${model}_${timestamp}
+log_freq: 1
+
+model_optimizer_type: adamw
+model_optimizer_kwargs:
+  learning_rate: 1e-3
+
+suff_model_optimizer_type: adamw
+suff_model_optimizer_kwargs:
+  learning_rate: 1e-3
+
+my_mlp:
+  layer_sizes: [1, 128, 128, 128, 128, 128]
+
+my_suff_mlp:
+  layer_sizes: [2, 128, 128, 128, 128, 128]
 
 
 my_transformer:
-  _target_: network.MyTransformer
+  _target_: two_dim_examples.spiral.network.MyTransformer
   in_dim: 1
   embedding_dim: 256
   hidden_dim: 256
   num_heads: 4
-  num_layers: 4
+  num_layers: 8
   dropout_rate: 0.0
-  num_classes: 200
+  num_classes: null
   key: 123
+  initialize_to_zero: false
+  output_scale: 1.0
 
-mdn_num_components: 10
-
-
-# Logging info
-timestamp: ${now:%Y-%m-%d-%H-%M-%S}
-log_dir: logs
-logger_string: ${method}_${model}_${timestamp}
+my_suff_transformer:
+  _target_: two_dim_examples.spiral.network.MyTransformer
+  in_dim: 2
+  embedding_dim: 256
+  hidden_dim: 256
+  num_heads: 4
+  num_layers: 8
+  dropout_rate: 0.0
+  num_classes: null
+  key: 456
+  initialize_to_zero: false
+  output_scale: 1.0

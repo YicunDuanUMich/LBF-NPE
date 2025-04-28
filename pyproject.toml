@@ -4,7 +4,7 @@ version = "0.1.0"
 description = ""
 authors = ["Declan McNamara <declan@umich.edu>"]
 readme = "README.md"
-packages = [{include = "spline_vi"}]
+package-mode = false
 
 [tool.poetry.dependencies]
 python = ">=3.11,<4.0"

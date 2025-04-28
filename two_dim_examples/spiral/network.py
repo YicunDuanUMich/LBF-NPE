@@ -1,52 +1,59 @@
-import functools
-
 import einops  # https://github.com/arogozhnikov/einops
 import equinox as eqx
 import jax
 import jax.numpy as jnp
 import jax.random as jr
-import numpy as np
-import optax  # https://github.com/deepmind/optax
-
-# We'll use PyTorch to load the dataset.
-import torch
 
 # import torchvision
 # import torchvision.transforms as transforms
 from jaxtyping import Array, Float, PRNGKeyArray
 
 
-class PatchEmbedding(eqx.Module):
-    linear: eqx.nn.Embedding
-    patch_size: int
+class MLP(eqx.Module):
+    """Multi-Layer Perceptron (MLP) neural network model."""
+
+    layers: list
 
     def __init__(
         self,
-        input_channels: int,
-        output_shape: int,
-        patch_size: int,
-        key: PRNGKeyArray,
+        layer_sizes,
+        key,
     ):
-        self.patch_size = patch_size
+        """
+        Initialize the MLP model.
 
-        self.linear = eqx.nn.Linear(
-            self.patch_size**2 * input_channels,
-            output_shape,
-            key=key,
+        Args:
+            layer_sizes: A list of integers representing the sizes of each layer in the MLP.
+            key: The JAX random key used for initialization.
+        """
+
+        self.layers = []
+        for feat_in, feat_out in zip(layer_sizes[:-2], layer_sizes[1:-1]):
+            key, subkey = jax.random.split(key)
+
+            self.layers.append(
+                eqx.nn.Sequential([
+                    eqx.nn.Linear(feat_in, feat_out, use_bias=True, key=subkey),
+                    eqx.nn.LayerNorm(shape=(feat_out, )),
+                    lambda x, key: jax.nn.relu(x),
+                ])
+            )
+
+        key, subkey = jax.random.split(key)
+        self.layers.append(
+            eqx.nn.Linear(layer_sizes[-2], layer_sizes[-1] - 1, use_bias=True, key=subkey)
         )
 
-    def __call__(
-        self, x: Float[Array, "channels height width"]
-    ) -> Float[Array, "num_patches embedding_dim"]:
-        x = einops.rearrange(
-            x,
-            "c (h ph) (w pw) -> (h w) (c ph pw)",
-            ph=self.patch_size,
-            pw=self.patch_size,
-        )
-        x = jax.vmap(self.linear)(x)
+    def stereographic_projection(self, x):
+        norm_sq = (x ** 2).sum(axis=-1, keepdims=True)
+        x = 2 * x / (1 + norm_sq)
+        last_one = (1 - norm_sq) / (1 + norm_sq)
+        return jnp.concat([x, last_one], axis=-1)
 
-        return x
+    def __call__(self, x, key):
+        for layer in self.layers:
+            x = layer(x)
+        return self.stereographic_projection(x) * 2
 
 
 class AttentionBlock(eqx.Module):
@@ -103,9 +110,10 @@ class AttentionBlock(eqx.Module):
 
 class MyTransformer(eqx.Module):
     attention_blocks: list[AttentionBlock]
-    mlp1: eqx.nn.Sequential
-    mlp2: eqx.nn.Sequential
+    linear1: eqx.nn.Linear
+    linear2: eqx.nn.Linear
     num_layers: int
+    output_scale: float
 
     def __init__(
         self,
@@ -117,44 +125,76 @@ class MyTransformer(eqx.Module):
         dropout_rate: float,
         num_classes: int,
         key: int,
+        *,
+        initialize_to_zero: bool,
+        output_scale: float,
     ):
         key = jax.random.PRNGKey(key)
-        key1, key2, key3, key4, key5 = jr.split(key, 5)
-        self.mlp1 = eqx.nn.Sequential(
-            [
-                eqx.nn.Linear(in_dim, embedding_dim, key=key5),
-            ]
-        )
-
+        key1, key2 = jr.split(key, 2)
+        self.linear1 = eqx.nn.Linear(in_dim, embedding_dim, key=key1)
         self.num_layers = num_layers
-
         self.attention_blocks = [
-            AttentionBlock(embedding_dim, hidden_dim, num_heads, dropout_rate, key4)
+            AttentionBlock(embedding_dim // 8, hidden_dim // 8, num_heads, dropout_rate, key2)
             for _ in range(self.num_layers)
         ]
-
-        self.mlp2 = eqx.nn.Sequential(
-            [
-                # eqx.nn.LayerNorm(embedding_dim),
-                eqx.nn.Linear(embedding_dim, num_classes, key=key5),
-            ]
-        )
+        self.linear2 = eqx.nn.Linear(embedding_dim, num_classes, key=key1)
+        
+        if initialize_to_zero:
+            self.linear2 = eqx.tree_at(
+                lambda l: (l.weight, l.bias),
+                self.linear2,
+                (jnp.zeros_like(self.linear2.weight), jnp.zeros_like(self.linear2.bias))
+            )
+        self.output_scale = output_scale
 
     def __call__(
         self,
         x: Float[Array, "channels height width"],
         key: PRNGKeyArray,
     ) -> Float[Array, "num_classes"]:
-        x = self.mlp1(x)
+        x = self.linear1(x)  # (in_dim, ) -> (embedding_dim, )
+        x = x.reshape(8, -1)
+
         attention_keys = jr.split(key, num=self.num_layers)
         enable_dropout = False
-        x = x.reshape(1, -1)
         for block, attention_key in zip(self.attention_blocks, attention_keys):
             x = block(x, enable_dropout, key=attention_key)
-            # print(x.shape)
 
         x = x.reshape(-1)
-        x = self.mlp2(x)
+        x = self.linear2(x)
+
+        return x * self.output_scale
+
+
+class PatchEmbedding(eqx.Module):
+    linear: eqx.nn.Embedding
+    patch_size: int
+
+    def __init__(
+        self,
+        input_channels: int,
+        output_shape: int,
+        patch_size: int,
+        key: PRNGKeyArray,
+    ):
+        self.patch_size = patch_size
+
+        self.linear = eqx.nn.Linear(
+            self.patch_size**2 * input_channels,
+            output_shape,
+            key=key,
+        )
+
+    def __call__(
+        self, x: Float[Array, "channels height width"]
+    ) -> Float[Array, "num_patches embedding_dim"]:
+        x = einops.rearrange(
+            x,
+            "c (h ph) (w pw) -> (h w) (c ph pw)",
+            ph=self.patch_size,
+            pw=self.patch_size,
+        )
+        x = jax.vmap(self.linear)(x)
 
         return x
 
@@ -721,79 +761,3 @@ class UNet(eqx.Module):
         # for layer in self.final_conv_layers:
         #     h = layer(h)
         # return h
-
-
-from typing import List, Tuple
-
-# NN library
-import equinox as eqx  # https://github.com/patrick-kidger/equinox
-
-# import time
-import jax  # https://github.com/google/jax
-import jax.numpy as jnp
-import matplotlib.pyplot as plt
-
-# import optax  # https://github.com/deepmind/optax
-# import torch  # https://pytorch.org
-# import torchvision  # https://pytorch.org
-import numpy as np
-from jax import random
-from jaxtyping import Array, Float, Int, PyTree  # https://github.com/google/jaxtyping
-from torch.utils.data import DataLoader, TensorDataset, random_split
-
-
-# Defining the MLP model, and inherit the eqx.Module class
-class MLP(eqx.Module):
-    """Multi-Layer Perceptron (MLP) neural network model."""
-
-    layers: List
-
-    def __init__(
-        self,
-        layer_sizes,
-        key,
-    ):
-        """
-        Initialize the MLP model.
-
-        Args:
-            layer_sizes: A list of integers representing the sizes of each layer in the MLP.
-            key: The JAX random key used for initialization.
-        """
-
-        self.layers = []
-
-        for feat_in, feat_out in zip(layer_sizes[:-2], layer_sizes[1:-1]):
-            key, subkey = jax.random.split(key)
-
-            self.layers.append(
-                eqx.nn.Linear(feat_in, feat_out, use_bias=True, key=subkey)
-            )  # fully-connected layer
-            self.layers.append(jnp.tanh)  # activation function
-
-        key, subkey = jax.random.split(key)
-
-        self.layers.append(
-            eqx.nn.Linear(layer_sizes[-2], layer_sizes[-1], use_bias=True, key=subkey)
-        )  # final layer
-
-    # __call__ turns an instance of this class into a callable object, which behaves like a function
-    def __call__(
-        self,
-        x: Float[Array, "1 1"],
-    ) -> Float[Array, "1 1"]:
-        """
-        Forward pass of the MLP model.
-
-        Args:
-            x: Input data.
-
-        Returns:
-            Output prediction.
-        """
-        x = jnp.ravel(x)
-        # apply each layer in sequence
-        for layer in self.layers:
-            x = layer(x)
-
-        return x

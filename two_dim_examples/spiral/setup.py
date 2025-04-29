@@ -48,12 +48,13 @@ def adaptive_vmap_grad_comp(model, theta, y, tr_dict, n_pts, eval_pts, dummy_gri
 
     # Compute the dot product next
     to_vmap3 = functools.partial(tr_dict["suff_model"].__call__, key=tr_dict["key"])
+    dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (angle_repeat, b)
     theta = einops.rearrange(theta, "a b two -> (a b) two")
     bvec_true = jax.vmap(to_vmap3)(theta)  # (angle_repeat * b, b_fn)
     bvec_true = einops.rearrange(bvec_true, "(a b) b_fn -> a b b_fn", b=coeffs.shape[0])
-    nums = jnp.sum(bvec_true * coeffs, axis=-1)  # (angle_repeat, b, )
+    nums = jnp.sum(bvec_true * coeffs, axis=-1)  # (angle_repeat, b)
     nums = jnp.clip(nums, min=-10.0, max=10.0)
-    loss = (-1 * nums + jnp.log(integrals)).mean()
+    loss = (dist_loss_weight * (-1 * nums + jnp.log(integrals))).mean()
     # assert not jnp.isnan(loss)
     return loss
 
@@ -79,12 +80,13 @@ def adaptive_vmap_suff_grad_comp(suff_model, theta, y, tr_dict, n_pts, eval_pts,
 
     # Compute the dot product next
     to_vmap3 = functools.partial(suff_model.__call__, key=tr_dict["key"])
+    dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (angle_repeat, b)
     theta = einops.rearrange(theta, "a b b_fn -> (a b) b_fn")
     bvec_true = jax.vmap(to_vmap3)(theta)
     bvec_true = einops.rearrange(bvec_true, "(a b) b_fn -> a b b_fn", b=coeffs.shape[0])
     nums = jnp.sum(bvec_true * coeffs, axis=-1)
     nums = jnp.clip(nums, min=-10.0, max=10.0)
-    loss = (-1 * nums + jnp.log(integrals)).mean()
+    loss = (dist_loss_weight * (-1 * nums + jnp.log(integrals))).mean()
     # assert not jnp.isnan(loss)
     return loss
 

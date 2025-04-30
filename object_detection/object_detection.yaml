@@ -33,5 +33,5 @@ mdn_num_components: 10
 
 # Logging info
 timestamp: ${now:%Y-%m-%d-%H-%M-%S}
-log_dir: logs
+log_dir: figs
 logger_string: ${method}_${model}_${timestamp}

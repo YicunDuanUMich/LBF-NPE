@@ -70,16 +70,21 @@ def plot_point(theta, y, model, suff_model, key, **kwargs):
         Z = Z / Z.sum()
         Z = np.array(Z).T
 
-        fig, ax = plt.subplots(nrows=2, ncols=2, figsize=(10, 10))
-        ax[0, 1].imshow(
+        fig, ax = plt.subplots(
+            nrows=1, ncols=2, figsize=(20, 10), sharex=True, sharey=True
+        )
+        ax[0].set_aspect("equal", "box")
+        ax[1].set_aspect("equal", "box")
+        ax[1].imshow(
             y[i][0], interpolation="nearest", origin="lower", extent=[0, 16, 0, 16]
         )
-        ax[0, 0].pcolormesh(X.cpu().numpy(), Y.cpu().numpy(), Z)
+        ax[0].pcolormesh(X.cpu().numpy(), Y.cpu().numpy(), Z)
 
         # Plot the true object locations
         loc1 = theta[i][:, 0]
         loc2 = theta[i][:, 1]
-        ax[0, 0].scatter(loc2, loc1, c="r", s=10, label="True Object Locations")
-        ax[0, 1].scatter(loc2, loc1, c="r", s=10, label="True Object Locations")
+        ax[0].scatter(loc2, loc1, c="r", s=10, label="True Object Locations")
+        ax[1].scatter(loc2, loc1, c="r", s=10, label="True Object Locations")
 
+        plt.tight_layout()
         plt.savefig(f"{log_dir}/{logger_string}_detection_{i}.png")

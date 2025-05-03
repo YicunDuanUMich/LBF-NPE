@@ -21,11 +21,9 @@ from splinex.splinex import DeclanBSpline
 
 
 def generate(batch_size, sigma=0.1, theta_min=0.0, theta_max=2 * math.pi, device="cpu"):
-    theta = (
-        torch.rand(batch_size) * (theta_max - theta_min) + theta_min
-    )  # Shape: [batch_size]
-    epsilon = torch.randn(batch_size) * sigma  # Shape: [batch_size]
-    y = torch.sin(2 * theta) + epsilon  # Shape: [batch_size]
+    theta = torch.rand(batch_size) * (theta_max - theta_min) + theta_min
+    epsilon = torch.randn(batch_size) * sigma
+    y = torch.sin(2 * theta + epsilon)  # + epsilon
     return jnp.array(theta).reshape(-1, 1), jnp.array(y).reshape(-1, 1)
 
 
@@ -43,6 +41,7 @@ def one_hot_nearest_index(grid: jnp.ndarray, values: jnp.ndarray) -> jnp.ndarray
 def vmap_gradient_computation(model, theta, y, my_spline):
     coeffs = jax.vmap(model)(y)
     spline_curve_vals, _, _ = my_spline(coeffs.T)
+    spline_curve_vals = jnp.clip(spline_curve_vals, -20.0, 20.0)
     exped = jnp.exp(spline_curve_vals)
 
     integrals = jax.numpy.trapezoid(exped, my_spline.t_values, axis=0)

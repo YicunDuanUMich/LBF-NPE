@@ -42,14 +42,15 @@ from splinex.splinex.utils import clamp_ctrls, compute_knots
 
 @hydra.main(version_base=None, config_path=".", config_name="sine")
 def main(cfg):
-    # with initialize(config_path="."):
-    #     cfg = compose(config_name="sine")
+    with initialize(config_path="."):
+        cfg = compose(config_name="sine")
     # cfg.method = "mdn"
+
     step_fn, key, model, my_spline, optimizer, opt_state, device, kwargs = setup(cfg)
     losses = []
     log_dir = kwargs["log_dir"]
     logger_string = kwargs["logger_string"]
-    for i in range(100000):
+    for i in range(200000):
         key, model, my_spline, optimizer, opt_state, device, loss, theta, y = step_fn(
             key, model, my_spline, optimizer, opt_state, device
         )
@@ -69,7 +70,7 @@ def main(cfg):
     # Create some plots for visualization
     for j in range(theta.shape[0]):
         if kwargs["method"] == "bspline":
-            plot_point_spline(j, theta, y, my_spline, model)
+            plot_point_spline(j, theta, y, my_spline, model, **kwargs)
         elif kwargs["method"] == "mdn":
             plot_point_mdn(j, theta, y, my_spline, model)
         plt.show()

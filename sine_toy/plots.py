@@ -16,8 +16,20 @@ def exact_posterior(theta_grid, y, sigma=0.1):
     return posterior
 
 
-def plot_point_spline(i, true_theta, true_y, my_spline, model, sigma=0.1):
-    theta_grid = my_spline.t_values
+def plot_point_spline(
+    i,
+    true_theta,
+    true_y,
+    my_spline,
+    model,
+    sigma=0.1,
+    min_val=0.0,
+    max_val=2 * math.pi,
+    n_grid_points=100,
+    logger_string="",
+    **kwargs
+):
+    theta_grid = jnp.linspace(min_val, max_val, n_grid_points)
     posterior = exact_posterior(theta_grid, true_y[i], sigma)
     coeffs = jax.vmap(model)(true_y)
     spline_curve_vals, _, _ = my_spline(coeffs.T)
@@ -31,7 +43,7 @@ def plot_point_spline(i, true_theta, true_y, my_spline, model, sigma=0.1):
     ax.plot(theta_grid, posterior, label="Exact", c="b")
     ax.axvline(true_theta[i], c="r")
     ax.legend()
-    plt.savefig("figs/bspline_post_plot_{}.png".format(i))
+    plt.savefig("figs/bspline_post_plot_{}_{}.png".format(i, logger_string))
 
 
 def plot_point_mdn(

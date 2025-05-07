@@ -3,7 +3,7 @@ device: cuda:7
 method: bspline
 lr: 1e-3
 n_grid_points: 1000
-n_knots: 10
+n_knots: 14
 
 # Logging info
 timestamp: ${now:%Y-%m-%d-%H-%M-%S}

@@ -20,11 +20,27 @@ from omegaconf import DictConfig, OmegaConf
 from splinex.splinex import DeclanBSpline
 
 
-def generate(batch_size, sigma=0.1, theta_min=0.0, theta_max=2 * math.pi, device="cpu"):
-    theta = torch.rand(batch_size) * (theta_max - theta_min) + theta_min
-    epsilon = torch.randn(batch_size) * sigma
-    y = torch.sin(2 * theta + epsilon)  # + epsilon
-    return jnp.array(theta).reshape(-1, 1), jnp.array(y).reshape(-1, 1)
+def generate(
+    key, batch_size, sigma=0.1, theta_min=0.0, theta_max=2 * math.pi, device="cpu"
+):
+    theta_key, epsilon_key = jr.split(key, 2)
+    theta = jax.random.uniform(
+        theta_key,
+        shape=(batch_size,),
+        minval=theta_min,
+        maxval=theta_max,
+        dtype=jnp.float32,
+    )
+    epsilon = (
+        jax.random.normal(
+            epsilon_key,
+            shape=(batch_size,),
+            dtype=jnp.float32,
+        )
+        * sigma
+    )
+    y = jnp.sin(2 * theta) + epsilon  # + epsilon
+    return theta.reshape(-1, 1), y.reshape(-1, 1)
 
 
 @eqx.filter_jit
@@ -87,9 +103,8 @@ def make_step(model, theta, y, my_spline, optimizer, opt_state, method="bspline"
     return model, opt_state, loss_value
 
 
-@eqx.filter_jit
 def step_method(key, model, my_spline, optimizer, opt_state, device, method):
-    theta, y = generate(32)
+    theta, y = generate(key, 32)
     model, opt_state, loss = make_step(
         model, theta, y, my_spline, optimizer, opt_state, method
     )

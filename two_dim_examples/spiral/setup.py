@@ -324,8 +324,8 @@ def step_method(
     n_pts=20,
     eval_pts=None,
 ):
-    k1 = 10000
-    k2 = 10000
+    k1 = 1000
+    k2 = 1000
     for _ in range(k1):
         true_angle, true_b, true_r, theta, y = generate_data_favi(32, True)
 

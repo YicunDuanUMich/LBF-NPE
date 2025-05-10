@@ -2,7 +2,7 @@ import torch
 from torch.distributions import Poisson
 
 
-class ImageAttributes(object):
+class ImageAttributes:
     def __init__(
         self,
         img_height: int,
@@ -12,7 +12,6 @@ class ImageAttributes(object):
         background_intensity: float,
         device,
     ):
-
         self.img_height = img_height
         self.img_width = img_width
         self.PSF_marginal_H = (
@@ -70,7 +69,6 @@ class ImageAttributes(object):
         return psf
 
     def generate(self, prior, num=1):
-
         catalogs = prior.sample(num_catalogs=num)
         counts, fluxes, locs = catalogs
 
@@ -82,4 +80,9 @@ class ImageAttributes(object):
 
         images = Poisson(total_intensities).sample()
 
-        return [counts, fluxes, locs, total_intensities, images]
+        return {
+            "counts": counts, 
+            "fluxes": fluxes, 
+            "locs": locs, 
+            "total_intensities": total_intensities,
+        }, images

@@ -1,0 +1,681 @@
+import os
+import random
+import math
+
+import einops
+import hydra
+import numpy as np
+
+import equinox as eqx
+import jax
+import jax.numpy as jnp
+import jax.random as jr
+import optax
+import matplotlib.pyplot as plt
+
+from numpyro import distributions as dist
+from torch.utils.tensorboard import SummaryWriter
+from pathlib import Path
+from typing import Union
+from jaxtyping import PyTree
+from scipy.ndimage import gaussian_filter
+
+from new_ald_vi.ckpt_manager import AdaptiveCKPTManager, MDNCKPTManager, NFCKPTManager
+from new_ald_vi.simulate_data import TwoDimSimulator, BandsSimulator, RingSimulator, SpiralSimulator
+
+
+def kl_div(p: jax.Array, q: jax.Array, eps=1e-5):
+    return jnp.sum(p * (jnp.log(p + eps) - jnp.log(q + eps)))
+
+
+class TwoDTrainer(eqx.Module):
+    def train_step(self, 
+                   data_simulator: TwoDimSimulator, 
+                   log_writer: SummaryWriter): 
+        raise NotImplementedError()
+    
+    def val_step(self, 
+                 seed: jax.Array,
+                 data_simulator: TwoDimSimulator,
+                 log_writer: SummaryWriter):
+        raise NotImplementedError()
+    
+    @property
+    def val_n_pts(self):
+        assert self.val_dummy_grid.ndim == 1
+        return self.val_dummy_grid.shape[0]
+    
+    @property
+    def val_eval_pts(self):
+        assert self.val_dummy_grid.ndim == 1
+        n_pts = self.val_dummy_grid.shape[0]
+        eval_pts = jnp.stack(
+            jnp.meshgrid(self.val_dummy_grid, self.val_dummy_grid, indexing="ij"), 
+            axis=-1)  # (n_pts, n_pts, 2)
+        eval_pts = einops.rearrange(eval_pts, 
+                                    "n_pts1 n_pts2 two -> (n_pts1 n_pts2) two",
+                                    n_pts1=n_pts, n_pts2=n_pts)
+        return eval_pts
+    
+    def get_val_true_densities(self, y, log_post_fn):
+        true_lps = jax.vmap(log_post_fn, in_axes=(0, None))(y, self.val_eval_pts)  # (b, n_pts * n_pts)
+        true_densities = jnp.exp(true_lps)
+        true_densities = einops.rearrange(true_densities,
+                                          "b (n_pts1 n_pts2) -> b n_pts1 n_pts2",
+                                          n_pts1=self.val_n_pts, n_pts2=self.val_n_pts)
+        return true_densities
+    
+    def val_draw_postd_calc_kl(self, 
+                                pred_densities, 
+                                true_densities, 
+                                theta,
+                                log_writer: SummaryWriter):
+        X, Y = jnp.meshgrid(self.val_dummy_grid, self.val_dummy_grid, indexing="ij")  # (n_pts, n_pts)
+        kl_div_dict = {
+            "forward_kl_div": [],
+            "reverse_kl_div": [],
+            "forward_kl_div_d1": [],
+            "reverse_kl_div_d1": [],
+            "forward_kl_div_d2": [],
+            "reverse_kl_div_d2": [],
+        }
+        for i in range(pred_densities.shape[0]):
+            pred_d = pred_densities[i]
+            assert pred_d.shape == X.shape
+            pred_norm_d = pred_d / jnp.sum(pred_d)
+            pred_norm_d1 = jnp.sum(pred_norm_d, axis=-1)
+            pred_norm_d2 = jnp.sum(pred_norm_d, axis=-2)
+
+            true_d = true_densities[i]
+            assert true_d.shape == X.shape
+            true_norm_d = true_d / jnp.sum(true_d)
+            true_norm_d1 = jnp.sum(true_norm_d, axis=-1)
+            true_norm_d2 = jnp.sum(true_norm_d, axis=-2)
+
+            kl_div_dict["forward_kl_div"].append(kl_div(p=true_norm_d, q=pred_norm_d))
+            kl_div_dict["reverse_kl_div"].append(kl_div(p=pred_norm_d, q=true_norm_d))
+            kl_div_dict["forward_kl_div_d1"].append(kl_div(p=true_norm_d1, q=pred_norm_d1))
+            kl_div_dict["reverse_kl_div_d1"].append(kl_div(p=pred_norm_d1, q=true_norm_d1))
+            kl_div_dict["forward_kl_div_d2"].append(kl_div(p=true_norm_d2, q=pred_norm_d2))
+            kl_div_dict["reverse_kl_div_d2"].append(kl_div(p=pred_norm_d2, q=true_norm_d2))
+
+            if i < 20:  # only record the first 20 
+                fig, ax = plt.subplots(nrows=2, ncols=4, figsize=(20, 10))
+                ax[0, 1].pcolormesh(X, Y, gaussian_filter(pred_norm_d, sigma=0.01))
+                ax[0, 0].plot(pred_norm_d2, self.val_dummy_grid, c="g")
+                ax[0, 0].invert_xaxis()
+                ax[1, 1].plot(self.val_dummy_grid, pred_norm_d1, c="g")
+                ax[1, 1].invert_yaxis()
+                ax[0, 0].axhline(theta[i][1], c="r")
+                ax[1, 1].axvline(theta[i][0], c="r")
+                ax[0, 1].axhline(theta[i][1], c="r")
+                ax[0, 1].axvline(theta[i][0], c="r")
+                ax[1, 0].remove()
+                
+                ax[0, 2].pcolormesh(X, Y, true_norm_d)
+                ax[0, 3].plot(true_norm_d2, self.val_dummy_grid, c="b")
+                ax[1, 2].plot(self.val_dummy_grid, true_norm_d1, c="b")
+                ax[1, 2].invert_yaxis()
+                ax[1, 3].remove()
+                
+                log_writer.add_figure(f"val/obs_{i:02d}_density_fig", fig, global_step=self.global_steps_record["k1_steps"].item())
+                plt.close(fig)
+                    
+        for k, v in kl_div_dict.items():
+            log_writer.add_scalar(f"val/avg_{k}", sum(v).item() / len(v), global_step=self.global_steps_record["k1_steps"].item())
+
+        return sum(kl_div_dict["forward_kl_div"]).item() / len(kl_div_dict["forward_kl_div"])
+    
+
+class Adaptive2DTrainer(TwoDTrainer):
+    model: eqx.Module
+    suff_model: eqx.Module
+    key: jax.Array
+    batch_size: int
+    val_batch_size: int
+    k1: int
+    k2: int
+    use_loss_weight: bool
+    optimizer: Union[optax.GradientTransformationExtraArgs, optax.GradientTransformation]
+    opt_state: PyTree
+    suff_optimizer: Union[optax.GradientTransformationExtraArgs, optax.GradientTransformation]
+    suff_opt_state: PyTree
+    dummy_grid: jax.Array
+    val_dummy_grid: jax.Array
+    global_steps_record: dict[jax.Array]
+
+
+    def __init__(self, cfg):
+        self.model = hydra.utils.instantiate(cfg.coeff_model)
+        self.suff_model = hydra.utils.instantiate(cfg.suff_model)
+
+        self.key = jr.key(cfg.seed)
+
+        self.batch_size = cfg.batch_size
+        self.val_batch_size = cfg.val_batch_size
+        self.k1 = cfg.adaptive_k1
+        self.k2 = cfg.adaptive_k2
+        self.use_loss_weight = cfg.adaptive_use_loss_weight
+        
+        if cfg.coeff_model_optimizer_type == "adamw":
+            optimizer = optax.adamw
+        elif cfg.coeff_model_optimizer_type == "sgd":
+            optimizer = optax.sgd
+        else:
+            raise NotImplementedError()
+        self.optimizer = optimizer(**cfg.coeff_model_optimizer_kwargs)
+        self.opt_state = self.optimizer.init(eqx.filter(self.model, eqx.is_inexact_array))
+
+        if cfg.suff_model_optimizer_type == "adamw":
+            suff_optimizer = optax.adamw
+        elif cfg.suff_model_optimizer_type == "sgd":
+            suff_optimizer = optax.sgd
+        else:
+            raise NotImplementedError()
+        self.suff_optimizer = suff_optimizer(**cfg.suff_model_optimizer_kwargs)
+        self.suff_opt_state = self.suff_optimizer.init(eqx.filter(self.suff_model, eqx.is_inexact_array))
+
+        self.dummy_grid = jnp.linspace(cfg.adaptive_train_grid_start_point, 
+                                        cfg.adaptive_train_grid_end_point, 
+                                        cfg.adaptive_train_grid_n_pts)
+        self.val_dummy_grid = jnp.linspace(cfg.val_grid_start_point, 
+                                            cfg.val_grid_end_point,
+                                            cfg.val_grid_n_pts)
+        self.global_steps_record = {
+            "k1_steps": jnp.zeros(1, dtype=jnp.int32),
+            "k2_steps": jnp.zeros(1, dtype=jnp.int32),
+        }
+
+    @property
+    @eqx.filter_jit
+    def train_eval_pts(self):
+        assert self.dummy_grid.ndim == 1
+        n_pts = self.dummy_grid.shape[0]
+        eval_pts = jnp.stack(
+            jnp.meshgrid(self.dummy_grid, self.dummy_grid, indexing="ij"), 
+            axis=-1)  # (n_pts, n_pts, 2)
+        eval_pts = einops.rearrange(eval_pts, 
+                                    "n_pts1 n_pts2 two -> (n_pts1 n_pts2) two",
+                                    n_pts1=n_pts, n_pts2=n_pts)
+        return eval_pts
+
+    def train_step(self, 
+                   data_simulator: TwoDimSimulator, 
+                   log_writer: SummaryWriter):  
+        for _ in range(self.k1):
+            latent_variables, y = data_simulator.generate_data_favi(self.batch_size, seed=self.key)
+            tr_dict, loss_value = self.make_step(latent_variables["theta"], y)
+            log_writer.add_scalar("loss/train_model", 
+                                  loss_value.item(), 
+                                  global_step=self.global_steps_record["k1_steps"].item())
+            self = eqx.tree_at(
+                lambda x: (x.model, x.opt_state, x.key, x.global_steps_record["k1_steps"]),
+                self,
+                (tr_dict["model"], tr_dict["opt_state"], tr_dict["key"], self.global_steps_record["k1_steps"] + 1)
+            )
+
+        for _ in range(self.k2):
+            latent_variables, y = data_simulator.generate_data_favi(self.batch_size, seed=self.key)
+            tr_dict, loss_value = self.make_step_suff(latent_variables["theta"], y)
+            log_writer.add_scalar("loss/train_suff_model", 
+                                  loss_value.item(), 
+                                  global_step=self.global_steps_record["k2_steps"].item())
+            self = eqx.tree_at(
+                lambda x: (x.suff_model, x.suff_opt_state, x.key, x.global_steps_record["k2_steps"]),
+                self,
+                (tr_dict["suff_model"], tr_dict["suff_opt_state"], tr_dict["key"], self.global_steps_record["k2_steps"] + 1)
+            )
+        return self
+
+    @eqx.filter_jit
+    def make_step(self, theta, y):
+        new_tr_dict = {}
+        loss_value, grads = eqx.filter_value_and_grad(self.loss_comp)(self.model, theta, y)
+        # assert not jnp.isnan(grads)
+        model_updates, new_tr_dict["opt_state"] = self.optimizer.update(
+            grads, self.opt_state, eqx.filter(self.model, eqx.is_array)
+        )
+        new_tr_dict["model"] = eqx.apply_updates(self.model, model_updates)
+        new_tr_dict["key"] = jr.split(self.key)[0]
+        return new_tr_dict, loss_value
+    
+    @eqx.filter_jit
+    def make_step_suff(self, theta, y):
+        new_tr_dict = {}
+        loss_value, grads = eqx.filter_value_and_grad(self.suff_loss_comp)(self.suff_model, theta, y)
+        # assert not jnp.isnan(grads)
+        suff_model_updates, new_tr_dict["suff_opt_state"] = self.suff_optimizer.update(
+            grads, 
+            self.suff_opt_state, 
+            eqx.filter(self.suff_model, eqx.is_array)
+        )
+        new_tr_dict["suff_model"] = eqx.apply_updates(self.suff_model, suff_model_updates)
+        new_tr_dict["key"] = jr.split(self.key)[0]
+        return new_tr_dict, loss_value
+    
+    @eqx.filter_jit
+    def loss_comp(self, model, theta, y):
+        # compute the integral first
+        infer_dict = self.run_infer(model, self.suff_model, self.train_eval_pts, y, self.key)
+        integrated_temp = jnp.trapezoid(infer_dict["pred_densities"], self.dummy_grid, axis=-1)
+        integrals = jnp.trapezoid(integrated_temp, self.dummy_grid, axis=-1)  # (b, )
+
+        # compute the dot product next
+        bvec_true = jax.vmap(self.suff_model.__call__, in_axes=(0, None))(theta, self.key)  # (b, b_fn)
+        nums = jnp.sum(bvec_true * infer_dict["coeffs"], axis=-1)  # (b, )
+        nums = jnp.clip(nums, min=-10.0, max=10.0)
+
+        if self.use_loss_weight:
+            dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
+        else:
+            dist_loss_weight = jnp.ones_like(theta[..., 0])
+        return (dist_loss_weight * (-1 * nums + jnp.log(integrals))).mean()
+    
+    @eqx.filter_jit
+    def suff_loss_comp(self, suff_model, theta, y):
+        # compute the integral first
+        infer_dict = self.run_infer(self.model, suff_model, self.train_eval_pts, y, self.key)
+        integrated_temp = jnp.trapezoid(infer_dict["pred_densities"], self.dummy_grid, axis=-1)
+        integrals = jnp.trapezoid(integrated_temp, self.dummy_grid, axis=-1)
+
+        # compute the dot product next
+        bvec_true = jax.vmap(suff_model.__call__, in_axes=(0, None))(theta, self.key)
+        nums = jnp.sum(bvec_true * infer_dict["coeffs"], axis=-1)
+        nums = jnp.clip(nums, min=-10.0, max=10.0)
+
+        if self.use_loss_weight:
+            dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
+        else:
+            dist_loss_weight = jnp.ones_like(theta[..., 0])
+        return (dist_loss_weight * (-1 * nums + jnp.log(integrals))).mean()
+    
+    # the checkpoint can only contain models and use this function to do infer
+    @classmethod
+    @eqx.filter_jit
+    def run_infer(cls, coeff_model, suff_model, eval_pts, y, key):
+        n_pts = math.floor(math.sqrt(eval_pts.shape[0]))
+        bvec = jax.vmap(suff_model.__call__, in_axes=(0, None))(eval_pts, key)  # (n_pts * n_pts, b_fn)
+        coeffs = jax.vmap(coeff_model.__call__, in_axes=(0, None))(y, key)  # (b, b_fn)
+        dotted = coeffs @ bvec.T
+        dotted = jnp.clip(dotted, min=-10.0, max=10.0)
+        pred_densities = jnp.exp(dotted)
+        pred_densities = einops.rearrange(
+            pred_densities, "b (dim1 dim2) -> b dim1 dim2", dim1=n_pts, dim2=n_pts
+        )
+        return {
+            "bvec": bvec,
+            "coeffs": coeffs,
+            "pred_densities": pred_densities,
+        }
+
+    def val_step(self, 
+                 seed: jax.Array,
+                 data_simulator: TwoDimSimulator,
+                 log_writer: SummaryWriter):
+        latent_variables, y = data_simulator.generate_data_favi(self.val_batch_size, seed=seed)
+        theta = latent_variables["theta"]
+
+        infer_dict = self.run_infer(self.model, 
+                                    self.suff_model, 
+                                    eval_pts=self.val_eval_pts, 
+                                    y=y, 
+                                    key=seed)
+        bvec = infer_dict["bvec"]
+        coeffs = infer_dict["coeffs"]
+        pred_densities = infer_dict["pred_densities"]
+
+        b_fn_max = jnp.max(bvec).item()
+        b_fn_min = jnp.min(bvec).item()
+        coeffs_max = jnp.max(coeffs).item()
+        coeffs_min = jnp.min(coeffs).item()
+        log_writer.add_scalar(f"val/b_fn_min", b_fn_min, global_step=self.global_steps_record["k1_steps"].item())
+        log_writer.add_scalar(f"val/b_fn_max", b_fn_max, global_step=self.global_steps_record["k1_steps"].item())
+        log_writer.add_scalar(f"val/coeffs_min", coeffs_min, global_step=self.global_steps_record["k1_steps"].item())
+        log_writer.add_scalar(f"val/coeffs_max", coeffs_max, global_step=self.global_steps_record["k1_steps"].item())
+
+        bvec = bvec.T.reshape(-1, self.val_n_pts, self.val_n_pts)  # (b_fn, n_pts, n_pts)
+
+        n_b_fn = bvec.shape[0]
+        b_fn_plot_ncols = math.floor(math.sqrt(n_b_fn))
+        if b_fn_plot_ncols ** 2 < n_b_fn:
+            b_fn_plot_ncols += 1
+        assert n_b_fn % b_fn_plot_ncols == 0
+        b_fn_plot_nrows = n_b_fn // b_fn_plot_ncols
+        fig, axes = plt.subplots(ncols=b_fn_plot_ncols, nrows=b_fn_plot_nrows, 
+                                figsize=(b_fn_plot_ncols * 4, b_fn_plot_nrows * 4),
+                                constrained_layout=True)
+        for b_fn_index, ax in enumerate(axes.flatten()):
+            if b_fn_index >= n_b_fn:
+                break
+            im = ax.imshow(jnp.rot90(bvec[b_fn_index]), vmin=b_fn_min, vmax=b_fn_max)
+            ax.set_xticks([])
+            ax.set_yticks([])
+            ax.set_title(f"Basis Function: {b_fn_index + 1}")
+        cbar = fig.colorbar(im, ax=axes, orientation="horizontal", fraction=0.05, pad=0.07)
+        cbar.set_label("Basis Function Value")
+        # fig.tight_layout()
+        log_writer.add_figure(f"val/full_basis_fn_plot", fig, global_step=self.global_steps_record["k1_steps"].item())
+        plt.close(fig)
+
+        if n_b_fn > 20:  # draw a sub plot if there are too many basis functions
+            fig, axes = plt.subplots(ncols=5, nrows=4, 
+                                    figsize=(5 * 3, 4 * 3),
+                                    constrained_layout=True)
+            for b_fn_index, ax in enumerate(axes.flatten()):
+                if b_fn_index >= 20:
+                    break
+                im = ax.imshow(jnp.rot90(bvec[b_fn_index]), vmin=b_fn_min, vmax=b_fn_max)
+                ax.set_xticks([])
+                ax.set_yticks([])
+                ax.set_title(f"Basis Function: {b_fn_index + 1}")
+            cbar = fig.colorbar(im, ax=axes, orientation="horizontal", fraction=0.05, pad=0.07)
+            cbar.set_label("Basis Function Value")
+            # fig.tight_layout()
+            log_writer.add_figure(f"val/sub_basis_fn_plot", fig, global_step=self.global_steps_record["k1_steps"].item())
+            plt.close(fig)
+
+        true_densities = self.get_val_true_densities(y, data_simulator.log_post)
+        return self.val_draw_postd_calc_kl(pred_densities, true_densities, theta, log_writer)
+    
+
+class MDN2DTrainer(TwoDTrainer):
+    model: eqx.Module
+    key: jax.Array
+    batch_size: int
+    val_batch_size: int
+    k: int
+    optimizer: Union[optax.GradientTransformationExtraArgs, optax.GradientTransformation]
+    opt_state: PyTree
+    val_dummy_grid: jax.Array
+    global_steps_record: dict[jax.Array]
+
+    def __init__(self, cfg):
+        self.model = hydra.utils.instantiate(cfg.mdn_model)
+
+        self.key = jr.key(cfg.seed)
+
+        self.batch_size = cfg.batch_size
+        self.val_batch_size = cfg.val_batch_size
+        self.k = cfg.mdn_k
+
+        if cfg.mdn_model_optimizer_type == "adamw":
+            optimizer = optax.adamw
+        elif cfg.mdn_model_optimizer_type == "sgd":
+            optimizer = optax.sgd
+        else:
+            raise NotImplementedError()
+        self.optimizer = optimizer(**cfg.mdn_model_optimizer_kwargs)
+        self.opt_state = self.optimizer.init(eqx.filter(self.model, eqx.is_inexact_array))
+
+        self.val_dummy_grid = jnp.linspace(cfg.val_grid_start_point, 
+                                           cfg.val_grid_end_point,
+                                           cfg.val_grid_n_pts)
+        self.global_steps_record = {
+            "k1_steps": jnp.zeros(1, dtype=jnp.int32),
+        }
+        
+    def train_step(
+        self,
+        data_simulator: TwoDimSimulator,
+        log_writer: SummaryWriter,
+    ):  
+        for _ in range(self.k):
+            latent_variables, y = data_simulator.generate_data_favi(self.batch_size, seed=self.key)
+            tr_dict, loss_value = self.make_step(latent_variables["theta"],
+                                                y,
+                                                tr_dict)
+            log_writer.add_scalar("loss/train_mdn_model", 
+                                  loss_value.item(), 
+                                  global_step=self.global_steps_record["k1_steps"].item())
+            self = eqx.tree_at(
+                lambda x: (x.model, x.opt_state, x.key, x.global_steps_record["k1_steps"]),
+                self,
+                (tr_dict["model"], tr_dict["opt_state"], tr_dict["key"], self.global_steps_record["k1_steps"] + 1)
+            )
+        return self
+
+    @eqx.filter_jit
+    def make_step(self, theta, y):
+        new_tr_dict = {}
+        # take a gradient step for the parameter model
+        loss_value, grads = eqx.filter_value_and_grad(self.loss_comp)(self.model, theta, y)
+
+        model_updates, new_tr_dict["opt_state"] = self.optimizer.update(
+            grads, 
+            self.opt_state, 
+            eqx.filter(self.model, eqx.is_array)
+        )
+        new_tr_dict["model"] = eqx.apply_updates(self.model, model_updates)
+        new_tr_dict["key"] = jr.split(self.key)[0]
+        return new_tr_dict, loss_value
+
+    @eqx.filter_jit
+    def loss_comp(self, model, theta, y):
+        params = jax.vmap(model.__call__, in_axes=(0, None))(y, self.key)
+        n_comp = params.shape[-1] // 5
+        mus = params[..., : 2 * n_comp]
+        sigmas = jnp.exp(params[..., 2 * n_comp : 4 * n_comp])
+        pis = jax.nn.softmax(params[..., 4 * n_comp :])
+        mus = mus.reshape(-1, n_comp, 2)
+        sigmas = sigmas.reshape(-1, n_comp, 2)
+        pis = pis.reshape(-1, n_comp)
+
+        reshaped = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
+        cov_matrices = jax.vmap(lambda x: jnp.diag(x))(reshaped)
+        cov_matrices = einops.rearrange(
+            cov_matrices, "(b n_comp) d1 d2 -> b n_comp d1 d2", n_comp=n_comp
+        )
+
+        mixing_dist = dist.Categorical(probs=pis)
+        component_dist = dist.MultivariateNormal(loc=mus, scale_tril=cov_matrices)
+        mixture = dist.MixtureSameFamily(mixing_dist, component_dist)
+        return -1 * mixture.log_prob(theta).mean()
+
+    @classmethod
+    @eqx.filter_jit
+    def run_infer(cls, mdn_model, eval_pts, y, key):
+        n_pts = math.floor(math.sqrt(eval_pts.shape[0]))
+
+        params = jax.vmap(mdn_model.__call__, in_axes=(0, None))(y, key)
+        n_comp = params.shape[-1] // 5
+        mus = params[..., : 2 * n_comp]
+        sigmas = jnp.exp(params[..., 2 * n_comp : 4 * n_comp])
+        pis = jax.nn.softmax(params[..., 4 * n_comp :])
+        mus = mus.reshape(-1, n_comp, 2)
+        sigmas = sigmas.reshape(-1, n_comp, 2)
+        pis = pis.reshape(-1, n_comp)
+
+        reshaped = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
+        cov_matrices = jax.vmap(lambda x: jnp.diag(x))(reshaped)
+        cov_matrices = einops.rearrange(
+            cov_matrices, "(b n_comp) d1 d2 -> b n_comp d1 d2", n_comp=n_comp
+        )
+
+        mixing_dist = dist.Categorical(probs=pis)
+        component_dist = dist.MultivariateNormal(loc=mus, scale_tril=cov_matrices)
+        mixture = dist.MixtureSameFamily(mixing_dist, component_dist)
+        eval_pts = einops.repeat(
+            eval_pts, "n_pts dim -> n_pts b dim", b=params.shape[0]
+        )
+        lps = mixture.log_prob(eval_pts)
+        pred_densities = jnp.exp(lps)
+        pred_densities = einops.rearrange(
+            pred_densities, "(n_pts1 n_pts2) b -> b n_pts1 n_pts2", n_pts1=n_pts, n_pts2=n_pts
+        )
+        return {
+            "pred_densities": pred_densities,
+        }
+    
+    def val_step(self, 
+                 seed: jax.Array,
+                 data_simulator: TwoDimSimulator,
+                 log_writer: SummaryWriter):
+        latent_variables, y = data_simulator.generate_data_favi(self.val_batch_size, seed=seed)
+        theta = latent_variables["theta"]
+
+        infer_dict = self.run_infer(self.model, 
+                                    eval_pts=self.val_eval_pts, 
+                                    y=y, 
+                                    key=seed)
+        pred_densities = infer_dict["pred_densities"]  # (b, n_pts, n_pts)
+        true_densities = self.get_val_true_densities(y, data_simulator.log_post)  # (b, n_pts, n_pts)
+        return self.val_draw_postd_calc_kl(pred_densities, true_densities, theta, log_writer)
+    
+
+class NF2DTrainer(TwoDTrainer):
+    model: eqx.Module
+    key: jax.Array
+    batch_size: int
+    val_batch_size: int
+    k: int
+    use_loss_weight: bool
+    optimizer: Union[optax.GradientTransformationExtraArgs, optax.GradientTransformation]
+    opt_state: PyTree
+    val_dummy_grid: jax.Array
+    global_steps_record: dict[jax.Array]
+
+    def __init__(self, cfg):
+        self.model = hydra.utils.instantiate(cfg.nf_model)
+        
+        self.key = jr.key(cfg.seed)
+
+        self.batch_size = cfg.batch_size
+        self.val_batch_size = cfg.val_batch_size
+        self.k = cfg.nf_k
+        self.use_loss_weight = cfg.nf_use_loss_weight
+
+        if cfg.nf_model_optimizer_type == "adamw":
+            optimizer = optax.adamw
+        elif cfg.nf_model_optimizer_type == "sgd":
+            optimizer = optax.sgd
+        else:
+            raise NotImplementedError()
+        self.optimizer = optimizer(**cfg.nf_model_optimizer_kwargs)
+        self.opt_state = self.optimizer.init(eqx.filter(self.model, eqx.is_inexact_array))
+
+        self.val_dummy_grid = jnp.linspace(cfg.val_grid_start_point, 
+                                           cfg.val_grid_end_point,
+                                           cfg.val_grid_n_pts)
+        self.global_steps_record = {
+            "k1_steps": jnp.zeros(1, dtype=jnp.int32),
+        }
+
+    def train_step(
+        self,
+        data_simulator: TwoDimSimulator,
+        log_writer: SummaryWriter,
+    ):  
+        for _ in range(self.k):
+            latent_variables, y = data_simulator.generate_data_favi(self.batch_size, seed=self.key)
+            tr_dict, loss_value = self.make_step(latent_variables["theta"], y)
+            log_writer.add_scalar("loss/train_nf_model", 
+                                  loss_value.item(), 
+                                  global_step=self.global_steps_record["k1_steps"].item())
+            self = eqx.tree_at(
+                lambda x: (x.model, x.opt_state, x.key, x.global_steps_record["k1_steps"]),
+                self,
+                (tr_dict["model"], tr_dict["opt_state"], tr_dict["key"], self.global_steps_record["k1_steps"] + 1)
+            )
+        return self
+
+    @eqx.filter_jit
+    def make_step(self, theta, y):
+        new_tr_dict = {}
+        # take a gradient step for the parameter model
+        loss_value, grads = eqx.filter_value_and_grad(self.loss_comp)(self.model, theta, y)
+
+        model_updates, new_tr_dict["opt_state"] = self.optimizer.update(
+            grads, 
+            self.opt_state, 
+            eqx.filter(self.model, eqx.is_array)
+        )
+        new_tr_dict["model"] = eqx.apply_updates(self.model, model_updates)
+        new_tr_dict["key"] = jr.split(self.key)[0]
+        return new_tr_dict, loss_value
+    
+    @eqx.filter_jit
+    def loss_comp(self, model, theta, y):
+        log_prob = jax.vmap(model.log_prob, in_axes=(0, 0))(theta, y)
+        if self.use_loss_weight:
+            dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
+        else:
+            dist_loss_weight = jnp.ones_like(theta[..., 0])
+        return -1 * (dist_loss_weight * log_prob).mean()
+
+    @classmethod
+    @eqx.filter_jit
+    def run_infer(cls, nf_model, eval_pts, eval_pts_mask, y):
+        n_pts = math.floor(math.sqrt(eval_pts.shape[0]))
+        pred_densities = []
+        for sub_y in y:
+            pred_densities.append(nf_model.post_log_prob(sub_y, eval_pts))
+        pred_densities = jnp.stack(pred_densities, axis=0) * eval_pts_mask  # (b, n_pts * n_pts)
+        pred_densities = jnp.exp(pred_densities) * eval_pts_mask
+        pred_densities = einops.rearrange(
+            pred_densities, "b (dim1 dim2) -> b dim1 dim2", dim1=n_pts, dim2=n_pts
+        )
+        return {
+            "pred_densities": pred_densities,
+        }
+    
+    def val_step(self,
+                 seed: jax.Array,
+                 data_simulator: TwoDimSimulator,
+                 log_writer: SummaryWriter):
+        latent_variables, y = data_simulator.generate_data_favi(self.val_batch_size, seed=seed)
+        theta = latent_variables["theta"]
+
+        eval_pts = self.val_eval_pts
+        eval_pts_mask = data_simulator.grid_mask(eval_pts)  # (n_pts * n_pts)
+
+        infer_dict = self.run_infer(self.model, 
+                                    eval_pts=eval_pts, 
+                                    eval_pts_mask=eval_pts_mask, 
+                                    y=y)
+        pred_densities = infer_dict["pred_densities"]  # (b, n_pts, n_pts)
+        true_densities = self.get_val_true_densities(y, data_simulator.log_post)
+        return self.val_draw_postd_calc_kl(pred_densities, true_densities, theta, log_writer)
+
+
+def setup(cfg):
+    task = cfg.task
+    seed = cfg.seed
+    method = cfg.method
+
+    if task == "bands":
+        data_simulator = BandsSimulator(sigma=0.1)
+    elif task == "ring":
+        data_simulator = RingSimulator(sigma=0.1)
+    elif task == "spiral":
+        data_simulator = SpiralSimulator(sigma=0.01)
+    else:
+        raise NotImplementedError()
+
+    np.random.seed(seed)
+    random.seed(seed)
+
+    log_dir = cfg.log_dir
+    if not os.path.exists(log_dir):
+        os.makedirs(log_dir)
+    exp_name = cfg.exp_name
+    log_freq = cfg.log_freq
+    log_writer = SummaryWriter(log_dir=Path(log_dir) / exp_name)
+
+    if method == "adaptive":
+        trainer, ckpt_manager = Adaptive2DTrainer(cfg), AdaptiveCKPTManager
+    elif method == "mdn":
+        trainer, ckpt_manager = MDN2DTrainer(cfg), MDNCKPTManager
+    elif method == "nf":
+        trainer, ckpt_manager = NF2DTrainer(cfg), NFCKPTManager
+    else:
+        raise NotImplementedError()
+    ckpt_manager = ckpt_manager(log_path=log_dir, exp_name=exp_name, best_metric_lower_better=True)
+    return {
+        "seed": seed,
+        "trainer": trainer,
+        "ckpt_manager": ckpt_manager,
+        "total_epochs": cfg.total_epochs,
+        "data_simulator": data_simulator,
+        "log_freq": log_freq,
+        "log_writer": log_writer,
+    }

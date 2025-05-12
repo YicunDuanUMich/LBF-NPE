@@ -15,14 +15,20 @@ def load_opt_state(filename):
 
 
 class CheckpointManager:
-    def __init__(self, log_path, exp_name, best_metric_lower_better):
+    def __init__(self, 
+                 log_path, 
+                 exp_name, 
+                 best_metric_name,
+                 best_metric_lower_better):
         self.log_path = Path(log_path)
         self.exp_name = exp_name
+        self.best_metric_name = best_metric_name
         self.best_metric = None
         self.best_metric_lower_better = best_metric_lower_better
 
 
-    def save(self, metric, trainer, epoch):
+    def save(self, metrics, trainer, epoch):
+        metric = metrics[self.best_metric_name]
         if self.best_metric is None:
             self.best_metric = metric
             self._save(trainer, epoch)

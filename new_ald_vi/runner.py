@@ -49,11 +49,11 @@ def main(cfg):
     log_writer = setup_dict["log_writer"]
     
     for i in tqdm.tqdm(list(range(total_epochs))):
-        trainer = trainer.train_step(data_simulator, log_writer)
+        trainer.train_step(data_simulator, log_writer)
         # log and test
         if (i + 1) % log_freq == 0:
-            cur_metric = trainer.val_step(jr.key(seed), data_simulator, log_writer)
-            ckpt_manager.save(metric=cur_metric, trainer=trainer, epoch=i)
+            cur_metrics = trainer.val_step(jr.key(seed), data_simulator, log_writer)
+            ckpt_manager.save(metrics=cur_metrics, trainer=trainer, epoch=i)
     log_writer.close()
 
 

@@ -12,6 +12,7 @@ import jax.numpy as jnp
 import jax.random as jr
 import optax
 import matplotlib.pyplot as plt
+from dataclasses import dataclass, field, fields
 
 from numpyro import distributions as dist
 from torch.utils.tensorboard import SummaryWriter
@@ -21,14 +22,14 @@ from jaxtyping import PyTree
 from scipy.ndimage import gaussian_filter
 
 from new_ald_vi.ckpt_manager import AdaptiveCKPTManager, MDNCKPTManager, NFCKPTManager
-from new_ald_vi.simulate_data import TwoDimSimulator, BandsSimulator, RingSimulator, SpiralSimulator
+from new_ald_vi.simulate_data import TwoDimSimulator, BandsSimulator, RingSimulator, SpiralSimulator, StarImageSimulator
 
 
 def kl_div(p: jax.Array, q: jax.Array, eps=1e-5):
     return jnp.sum(p * (jnp.log(p + eps) - jnp.log(q + eps)))
 
 
-class TwoDTrainer(eqx.Module):
+class TwoDTrainer:
     def train_step(self, 
                    data_simulator: TwoDimSimulator, 
                    log_writer: SummaryWriter): 
@@ -57,7 +58,7 @@ class TwoDTrainer(eqx.Module):
                                     n_pts1=n_pts, n_pts2=n_pts)
         return eval_pts
     
-    def get_val_true_densities(self, y, log_post_fn):
+    def get_val_true_densities(self, theta, y, log_post_fn):
         true_lps = jax.vmap(log_post_fn, in_axes=(0, None))(y, self.val_eval_pts)  # (b, n_pts * n_pts)
         true_densities = jnp.exp(true_lps)
         true_densities = einops.rearrange(true_densities,
@@ -106,10 +107,16 @@ class TwoDTrainer(eqx.Module):
                 ax[0, 0].invert_xaxis()
                 ax[1, 1].plot(self.val_dummy_grid, pred_norm_d1, c="g")
                 ax[1, 1].invert_yaxis()
-                ax[0, 0].axhline(theta[i][1], c="r")
-                ax[1, 1].axvline(theta[i][0], c="r")
-                ax[0, 1].axhline(theta[i][1], c="r")
-                ax[0, 1].axvline(theta[i][0], c="r")
+                if theta.ndim == 2:
+                    ax[0, 0].axhline(theta[i][1], c="r")
+                    ax[1, 1].axvline(theta[i][0], c="r")
+                    ax[0, 1].axhline(theta[i][1], c="r")
+                    ax[0, 1].axvline(theta[i][0], c="r")
+                elif theta.ndim == 3:
+                    ax[0, 1].scatter(theta[i][:, 0], theta[i][:, 1], c="r", s=10)
+                    ax[0, 2].scatter(theta[i][:, 0], theta[i][:, 1], c="r", s=10)
+                else:
+                    raise NotImplementedError()
                 ax[1, 0].remove()
                 
                 ax[0, 2].pcolormesh(X, Y, true_norm_d)
@@ -120,22 +127,27 @@ class TwoDTrainer(eqx.Module):
                 
                 log_writer.add_figure(f"val/obs_{i:02d}_density_fig", fig, global_step=self.global_steps_record["k1_steps"].item())
                 plt.close(fig)
-                    
-        for k, v in kl_div_dict.items():
-            log_writer.add_scalar(f"val/avg_{k}", sum(v).item() / len(v), global_step=self.global_steps_record["k1_steps"].item())
-
-        return sum(kl_div_dict["forward_kl_div"]).item() / len(kl_div_dict["forward_kl_div"])
+        
+        avg_kl_div_dict = {
+            k: sum(v).item() / len(v)
+            for k, v in kl_div_dict.items()
+        }
+        for k, v in avg_kl_div_dict.items():
+            log_writer.add_scalar(f"val/avg_{k}", v, global_step=self.global_steps_record["k1_steps"].item())
+        return avg_kl_div_dict
     
 
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True)
 class Adaptive2DTrainer(TwoDTrainer):
     model: eqx.Module
     suff_model: eqx.Module
     key: jax.Array
-    batch_size: int
-    val_batch_size: int
-    k1: int
-    k2: int
-    use_loss_weight: bool
+    batch_size: int = field(metadata=dict(static=True))
+    val_batch_size: int = field(metadata=dict(static=True))
+    k1: int = field(metadata=dict(static=True))
+    k2: int = field(metadata=dict(static=True))
+    use_loss_weight: bool = field(metadata=dict(static=True))
     optimizer: Union[optax.GradientTransformationExtraArgs, optax.GradientTransformation]
     opt_state: PyTree
     suff_optimizer: Union[optax.GradientTransformationExtraArgs, optax.GradientTransformation]
@@ -144,18 +156,20 @@ class Adaptive2DTrainer(TwoDTrainer):
     val_dummy_grid: jax.Array
     global_steps_record: dict[jax.Array]
 
+    @classmethod
+    def create(cls, cfg):
+        self_dict = {f.name: None for f in fields(cls)}
 
-    def __init__(self, cfg):
-        self.model = hydra.utils.instantiate(cfg.coeff_model)
-        self.suff_model = hydra.utils.instantiate(cfg.suff_model)
+        self_dict["model"] = hydra.utils.instantiate(cfg.coeff_model)
+        self_dict["suff_model"] = hydra.utils.instantiate(cfg.suff_model)
 
-        self.key = jr.key(cfg.seed)
+        self_dict["key"] = jr.key(cfg.seed)
 
-        self.batch_size = cfg.batch_size
-        self.val_batch_size = cfg.val_batch_size
-        self.k1 = cfg.adaptive_k1
-        self.k2 = cfg.adaptive_k2
-        self.use_loss_weight = cfg.adaptive_use_loss_weight
+        self_dict["batch_size"] = cfg.batch_size
+        self_dict["val_batch_size"] = cfg.val_batch_size
+        self_dict["k1"] = cfg.adaptive_k1
+        self_dict["k2"] = cfg.adaptive_k2
+        self_dict["use_loss_weight"] = cfg.adaptive_use_loss_weight
         
         if cfg.coeff_model_optimizer_type == "adamw":
             optimizer = optax.adamw
@@ -163,8 +177,9 @@ class Adaptive2DTrainer(TwoDTrainer):
             optimizer = optax.sgd
         else:
             raise NotImplementedError()
-        self.optimizer = optimizer(**cfg.coeff_model_optimizer_kwargs)
-        self.opt_state = self.optimizer.init(eqx.filter(self.model, eqx.is_inexact_array))
+        self_dict["optimizer"] = optimizer(**cfg.coeff_model_optimizer_kwargs)
+        self_dict["opt_state"] = self_dict["optimizer"].init(eqx.filter(self_dict["model"], 
+                                                                        eqx.is_inexact_array))
 
         if cfg.suff_model_optimizer_type == "adamw":
             suff_optimizer = optax.adamw
@@ -172,19 +187,21 @@ class Adaptive2DTrainer(TwoDTrainer):
             suff_optimizer = optax.sgd
         else:
             raise NotImplementedError()
-        self.suff_optimizer = suff_optimizer(**cfg.suff_model_optimizer_kwargs)
-        self.suff_opt_state = self.suff_optimizer.init(eqx.filter(self.suff_model, eqx.is_inexact_array))
+        self_dict["suff_optimizer"] = suff_optimizer(**cfg.suff_model_optimizer_kwargs)
+        self_dict["suff_opt_state"] = self_dict["suff_optimizer"].init(eqx.filter(self_dict["suff_model"], 
+                                                                                  eqx.is_inexact_array))
 
-        self.dummy_grid = jnp.linspace(cfg.adaptive_train_grid_start_point, 
-                                        cfg.adaptive_train_grid_end_point, 
-                                        cfg.adaptive_train_grid_n_pts)
-        self.val_dummy_grid = jnp.linspace(cfg.val_grid_start_point, 
-                                            cfg.val_grid_end_point,
-                                            cfg.val_grid_n_pts)
-        self.global_steps_record = {
+        self_dict["dummy_grid"] = jnp.linspace(cfg.adaptive_train_grid_start_point, 
+                                                cfg.adaptive_train_grid_end_point, 
+                                                cfg.adaptive_train_grid_n_pts)
+        self_dict["val_dummy_grid"] = jnp.linspace(cfg.val_grid_start_point, 
+                                                cfg.val_grid_end_point,
+                                                cfg.val_grid_n_pts)
+        self_dict["global_steps_record"] = {
             "k1_steps": jnp.zeros(1, dtype=jnp.int32),
             "k2_steps": jnp.zeros(1, dtype=jnp.int32),
         }
+        return cls(**self_dict)
 
     @property
     @eqx.filter_jit
@@ -205,27 +222,24 @@ class Adaptive2DTrainer(TwoDTrainer):
         for _ in range(self.k1):
             latent_variables, y = data_simulator.generate_data_favi(self.batch_size, seed=self.key)
             tr_dict, loss_value = self.make_step(latent_variables["theta"], y)
+            self.model = tr_dict["model"]
+            self.opt_state = tr_dict["opt_state"]
+            self.key = tr_dict["key"]
             log_writer.add_scalar("loss/train_model", 
                                   loss_value.item(), 
                                   global_step=self.global_steps_record["k1_steps"].item())
-            self = eqx.tree_at(
-                lambda x: (x.model, x.opt_state, x.key, x.global_steps_record["k1_steps"]),
-                self,
-                (tr_dict["model"], tr_dict["opt_state"], tr_dict["key"], self.global_steps_record["k1_steps"] + 1)
-            )
+            self.global_steps_record["k1_steps"] += 1
 
         for _ in range(self.k2):
             latent_variables, y = data_simulator.generate_data_favi(self.batch_size, seed=self.key)
             tr_dict, loss_value = self.make_step_suff(latent_variables["theta"], y)
+            self.suff_model = tr_dict["suff_model"]
+            self.suff_opt_state = tr_dict["suff_opt_state"]
+            self.key = tr_dict["key"]
             log_writer.add_scalar("loss/train_suff_model", 
                                   loss_value.item(), 
                                   global_step=self.global_steps_record["k2_steps"].item())
-            self = eqx.tree_at(
-                lambda x: (x.suff_model, x.suff_opt_state, x.key, x.global_steps_record["k2_steps"]),
-                self,
-                (tr_dict["suff_model"], tr_dict["suff_opt_state"], tr_dict["key"], self.global_steps_record["k2_steps"] + 1)
-            )
-        return self
+            self.global_steps_record["k2_steps"] += 1
 
     @eqx.filter_jit
     def make_step(self, theta, y):
@@ -374,29 +388,115 @@ class Adaptive2DTrainer(TwoDTrainer):
             log_writer.add_figure(f"val/sub_basis_fn_plot", fig, global_step=self.global_steps_record["k1_steps"].item())
             plt.close(fig)
 
-        true_densities = self.get_val_true_densities(y, data_simulator.log_post)
+        true_densities = self.get_val_true_densities(theta, y, data_simulator.log_post)
         return self.val_draw_postd_calc_kl(pred_densities, true_densities, theta, log_writer)
     
 
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True)
+class AdaptiveObjectDetectionTrainer(Adaptive2DTrainer):
+    train_grid_start_point: float = field(metadata=dict(static=True))
+    train_grid_end_point: float = field(metadata=dict(static=True))
+    train_grid_n_pts: int = field(metadata=dict(static=True))
+
+    @classmethod
+    def create(cls, cfg):
+        new_obj = super().create(cfg)
+        assert not new_obj.use_loss_weight
+        new_obj.train_grid_start_point = cfg.adaptive_train_grid_start_point
+        new_obj.train_grid_end_point = cfg.adaptive_train_grid_end_point
+        new_obj.train_grid_n_pts = cfg.adaptive_train_grid_n_pts
+        new_obj.dummy_grid = None
+        return new_obj
+
+    @property
+    @eqx.filter_jit
+    def train_eval_pts(self):
+        raise NotImplementedError()
+    
+    @eqx.filter_jit
+    def loss_comp(self, model, theta, y):
+        eval_pts = jr.uniform(self.key,
+                              (self.train_grid_n_pts ** 2, 2),
+                              minval=self.train_grid_start_point,
+                              maxval=self.train_grid_end_point)
+    
+        # compute the integral first
+        infer_dict = self.run_infer(model, self.suff_model, eval_pts, y, self.key)
+        integrals = infer_dict["pred_densities"].sum(axis=(-1, -2))  # (b, )
+
+        # compute the dot product next
+        theta1 = theta[:, 0, :]
+        theta2 = theta[:, 1, :]
+        bvec_true1 = jax.vmap(self.suff_model.__call__, in_axes=(0, None))(theta1, self.key)  # (b, b_fn)
+        nums1 = jnp.sum(bvec_true1 * infer_dict["coeffs"], axis=-1)  # (b, )
+        nums1 = jnp.clip(nums1, min=-10.0, max=10.0)
+        bvec_true2 = jax.vmap(self.suff_model.__call__, in_axes=(0, None))(theta2, self.key)  # (b, b_fn)
+        nums2 = jnp.sum(bvec_true2 * infer_dict["coeffs"], axis=-1)  # (b, )
+        nums2 = jnp.clip(nums2, min=-10.0, max=10.0)
+
+        loss1 = (-1 * nums1 + jnp.log(integrals)).mean()
+        loss2 = (-1 * nums2 + jnp.log(integrals)).mean()
+        return loss1 + loss2
+    
+    @eqx.filter_jit
+    def suff_loss_comp(self, suff_model, theta, y):
+        eval_pts = jr.uniform(self.key,
+                              (self.train_grid_n_pts ** 2, 2),
+                              minval=self.train_grid_start_point,
+                              maxval=self.train_grid_end_point)
+    
+        # compute the integral first
+        infer_dict = self.run_infer(self.model, suff_model, eval_pts, y, self.key)
+        integrals = infer_dict["pred_densities"].sum(axis=(-1, -2))  # (b, )
+
+        # compute the dot product next
+        theta1 = theta[:, 0, :]
+        theta2 = theta[:, 1, :]
+        bvec_true1 = jax.vmap(suff_model.__call__, in_axes=(0, None))(theta1, self.key)  # (b, b_fn)
+        nums1 = jnp.sum(bvec_true1 * infer_dict["coeffs"], axis=-1)  # (b, )
+        nums1 = jnp.clip(nums1, min=-10.0, max=10.0)
+        bvec_true2 = jax.vmap(suff_model.__call__, in_axes=(0, None))(theta2, self.key)  # (b, b_fn)
+        nums2 = jnp.sum(bvec_true2 * infer_dict["coeffs"], axis=-1)  # (b, )
+        nums2 = jnp.clip(nums2, min=-10.0, max=10.0)
+
+        loss1 = (-1 * nums1 + jnp.log(integrals)).mean()
+        loss2 = (-1 * nums2 + jnp.log(integrals)).mean()
+        return loss1 + loss2
+    
+    def get_val_true_densities(self, theta, y, log_post_fn):
+        true_lps = jax.vmap(log_post_fn, in_axes=(0, None))(theta, self.val_eval_pts)  # (b, n_pts * n_pts)
+        true_densities = jnp.exp(true_lps)
+        true_densities = einops.rearrange(true_densities,
+                                          "b (n_pts1 n_pts2) -> b n_pts1 n_pts2",
+                                          n_pts1=self.val_n_pts, n_pts2=self.val_n_pts)
+        return true_densities
+    
+
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True)
 class MDN2DTrainer(TwoDTrainer):
     model: eqx.Module
     key: jax.Array
-    batch_size: int
-    val_batch_size: int
-    k: int
+    batch_size: int = field(metadata=dict(static=True))
+    val_batch_size: int = field(metadata=dict(static=True))
+    k: int = field(metadata=dict(static=True))
     optimizer: Union[optax.GradientTransformationExtraArgs, optax.GradientTransformation]
     opt_state: PyTree
     val_dummy_grid: jax.Array
     global_steps_record: dict[jax.Array]
 
-    def __init__(self, cfg):
-        self.model = hydra.utils.instantiate(cfg.mdn_model)
+    @classmethod
+    def create(cls, cfg):
+        self_dict = {f.name: None for f in fields(cls)}
 
-        self.key = jr.key(cfg.seed)
+        self_dict["model"] = hydra.utils.instantiate(cfg.mdn_model)
 
-        self.batch_size = cfg.batch_size
-        self.val_batch_size = cfg.val_batch_size
-        self.k = cfg.mdn_k
+        self_dict["key"] = jr.key(cfg.seed)
+
+        self_dict["batch_size"] = cfg.batch_size
+        self_dict["val_batch_size"] = cfg.val_batch_size
+        self_dict["k"] = cfg.mdn_k
 
         if cfg.mdn_model_optimizer_type == "adamw":
             optimizer = optax.adamw
@@ -404,15 +504,16 @@ class MDN2DTrainer(TwoDTrainer):
             optimizer = optax.sgd
         else:
             raise NotImplementedError()
-        self.optimizer = optimizer(**cfg.mdn_model_optimizer_kwargs)
-        self.opt_state = self.optimizer.init(eqx.filter(self.model, eqx.is_inexact_array))
+        self_dict["optimizer"] = optimizer(**cfg.mdn_model_optimizer_kwargs)
+        self_dict["opt_state"] = self_dict["optimizer"].init(eqx.filter(self_dict["model"], eqx.is_inexact_array))
 
-        self.val_dummy_grid = jnp.linspace(cfg.val_grid_start_point, 
-                                           cfg.val_grid_end_point,
-                                           cfg.val_grid_n_pts)
-        self.global_steps_record = {
+        self_dict["val_dummy_grid"] = jnp.linspace(cfg.val_grid_start_point, 
+                                                    cfg.val_grid_end_point,
+                                                    cfg.val_grid_n_pts)
+        self_dict["global_steps_record"] = {
             "k1_steps": jnp.zeros(1, dtype=jnp.int32),
         }
+        return cls(**self_dict)
         
     def train_step(
         self,
@@ -424,15 +525,13 @@ class MDN2DTrainer(TwoDTrainer):
             tr_dict, loss_value = self.make_step(latent_variables["theta"],
                                                 y,
                                                 tr_dict)
+            self.model = tr_dict["model"]
+            self.opt_state = tr_dict["opt_state"]
+            self.key = tr_dict["key"]
             log_writer.add_scalar("loss/train_mdn_model", 
                                   loss_value.item(), 
                                   global_step=self.global_steps_record["k1_steps"].item())
-            self = eqx.tree_at(
-                lambda x: (x.model, x.opt_state, x.key, x.global_steps_record["k1_steps"]),
-                self,
-                (tr_dict["model"], tr_dict["opt_state"], tr_dict["key"], self.global_steps_record["k1_steps"] + 1)
-            )
-        return self
+            self.global_steps_record["k1_steps"] += 1
 
     @eqx.filter_jit
     def make_step(self, theta, y):
@@ -518,31 +617,36 @@ class MDN2DTrainer(TwoDTrainer):
                                     y=y, 
                                     key=seed)
         pred_densities = infer_dict["pred_densities"]  # (b, n_pts, n_pts)
-        true_densities = self.get_val_true_densities(y, data_simulator.log_post)  # (b, n_pts, n_pts)
+        true_densities = self.get_val_true_densities(theta, y, data_simulator.log_post)  # (b, n_pts, n_pts)
         return self.val_draw_postd_calc_kl(pred_densities, true_densities, theta, log_writer)
     
 
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True)
 class NF2DTrainer(TwoDTrainer):
     model: eqx.Module
     key: jax.Array
-    batch_size: int
-    val_batch_size: int
-    k: int
-    use_loss_weight: bool
+    batch_size: int = field(metadata=dict(static=True))
+    val_batch_size: int = field(metadata=dict(static=True))
+    k: int = field(metadata=dict(static=True))
+    use_loss_weight: bool = field(metadata=dict(static=True))
     optimizer: Union[optax.GradientTransformationExtraArgs, optax.GradientTransformation]
     opt_state: PyTree
     val_dummy_grid: jax.Array
     global_steps_record: dict[jax.Array]
 
-    def __init__(self, cfg):
-        self.model = hydra.utils.instantiate(cfg.nf_model)
-        
-        self.key = jr.key(cfg.seed)
+    @classmethod
+    def create(cls, cfg):
+        self_dict = {f.name: None for f in fields(cls)}
 
-        self.batch_size = cfg.batch_size
-        self.val_batch_size = cfg.val_batch_size
-        self.k = cfg.nf_k
-        self.use_loss_weight = cfg.nf_use_loss_weight
+        self_dict["model"] = hydra.utils.instantiate(cfg.nf_model)
+        
+        self_dict["key"] = jr.key(cfg.seed)
+
+        self_dict["batch_size"] = cfg.batch_size
+        self_dict["val_batch_size"] = cfg.val_batch_size
+        self_dict["k"] = cfg.nf_k
+        self_dict["use_loss_weight"] = cfg.nf_use_loss_weight
 
         if cfg.nf_model_optimizer_type == "adamw":
             optimizer = optax.adamw
@@ -550,15 +654,16 @@ class NF2DTrainer(TwoDTrainer):
             optimizer = optax.sgd
         else:
             raise NotImplementedError()
-        self.optimizer = optimizer(**cfg.nf_model_optimizer_kwargs)
-        self.opt_state = self.optimizer.init(eqx.filter(self.model, eqx.is_inexact_array))
+        self_dict["optimizer"] = optimizer(**cfg.nf_model_optimizer_kwargs)
+        self_dict["opt_state"] = self_dict["optimizer"].init(eqx.filter(self_dict["model"], eqx.is_inexact_array))
 
-        self.val_dummy_grid = jnp.linspace(cfg.val_grid_start_point, 
-                                           cfg.val_grid_end_point,
-                                           cfg.val_grid_n_pts)
-        self.global_steps_record = {
+        self_dict["val_dummy_grid"] = jnp.linspace(cfg.val_grid_start_point, 
+                                                    cfg.val_grid_end_point,
+                                                    cfg.val_grid_n_pts)
+        self_dict["global_steps_record"] = {
             "k1_steps": jnp.zeros(1, dtype=jnp.int32),
         }
+        return cls(**self_dict)
 
     def train_step(
         self,
@@ -568,15 +673,13 @@ class NF2DTrainer(TwoDTrainer):
         for _ in range(self.k):
             latent_variables, y = data_simulator.generate_data_favi(self.batch_size, seed=self.key)
             tr_dict, loss_value = self.make_step(latent_variables["theta"], y)
+            self.model = tr_dict["model"]
+            self.opt_state = tr_dict["opt_state"]
+            self.key = tr_dict["key"]
             log_writer.add_scalar("loss/train_nf_model", 
                                   loss_value.item(), 
                                   global_step=self.global_steps_record["k1_steps"].item())
-            self = eqx.tree_at(
-                lambda x: (x.model, x.opt_state, x.key, x.global_steps_record["k1_steps"]),
-                self,
-                (tr_dict["model"], tr_dict["opt_state"], tr_dict["key"], self.global_steps_record["k1_steps"] + 1)
-            )
-        return self
+            self.global_steps_record["k1_steps"] += 1
 
     @eqx.filter_jit
     def make_step(self, theta, y):
@@ -633,8 +736,20 @@ class NF2DTrainer(TwoDTrainer):
                                     eval_pts_mask=eval_pts_mask, 
                                     y=y)
         pred_densities = infer_dict["pred_densities"]  # (b, n_pts, n_pts)
-        true_densities = self.get_val_true_densities(y, data_simulator.log_post)
+        true_densities = self.get_val_true_densities(theta, y, data_simulator.log_post)
         return self.val_draw_postd_calc_kl(pred_densities, true_densities, theta, log_writer)
+
+
+def select_2d_trainer(method, cfg):
+    if method == "adaptive":
+        trainer, ckpt_manager = Adaptive2DTrainer.create(cfg), AdaptiveCKPTManager
+    elif method == "mdn":
+        trainer, ckpt_manager = MDN2DTrainer.create(cfg), MDNCKPTManager
+    elif method == "nf":
+        trainer, ckpt_manager = NF2DTrainer.create(cfg), NFCKPTManager
+    else:
+        raise NotImplementedError()
+    return trainer, ckpt_manager
 
 
 def setup(cfg):
@@ -642,34 +757,40 @@ def setup(cfg):
     seed = cfg.seed
     method = cfg.method
 
-    if task == "bands":
-        data_simulator = BandsSimulator(sigma=0.1)
-    elif task == "ring":
-        data_simulator = RingSimulator(sigma=0.1)
-    elif task == "spiral":
-        data_simulator = SpiralSimulator(sigma=0.01)
-    else:
-        raise NotImplementedError()
-
     np.random.seed(seed)
     random.seed(seed)
 
+    if task == "bands":
+        data_simulator = BandsSimulator(sigma=0.1)
+        trainer, ckpt_manager = select_2d_trainer(method, cfg)
+    elif task == "ring":
+        data_simulator = RingSimulator(sigma=0.1)
+        trainer, ckpt_manager = select_2d_trainer(method, cfg)
+    elif task == "spiral":
+        data_simulator = SpiralSimulator(sigma=0.01)
+        trainer, ckpt_manager = select_2d_trainer(method, cfg)
+    elif task == "object_detection":
+        data_simulator = StarImageSimulator(img_slen=16, 
+                                            max_objects=2, 
+                                            psf_stdev=1.0, 
+                                            background_intensity=100.0)
+        assert method == "adaptive"
+        trainer, ckpt_manager = AdaptiveObjectDetectionTrainer.create(cfg), AdaptiveCKPTManager
+    else:
+        raise NotImplementedError()
+    
     log_dir = cfg.log_dir
     if not os.path.exists(log_dir):
         os.makedirs(log_dir)
     exp_name = cfg.exp_name
     log_freq = cfg.log_freq
     log_writer = SummaryWriter(log_dir=Path(log_dir) / exp_name)
+    
+    ckpt_manager = ckpt_manager(log_path=log_dir, 
+                                exp_name=exp_name, 
+                                best_metric_name="forward_kl_div",
+                                best_metric_lower_better=True)
 
-    if method == "adaptive":
-        trainer, ckpt_manager = Adaptive2DTrainer(cfg), AdaptiveCKPTManager
-    elif method == "mdn":
-        trainer, ckpt_manager = MDN2DTrainer(cfg), MDNCKPTManager
-    elif method == "nf":
-        trainer, ckpt_manager = NF2DTrainer(cfg), NFCKPTManager
-    else:
-        raise NotImplementedError()
-    ckpt_manager = ckpt_manager(log_path=log_dir, exp_name=exp_name, best_metric_lower_better=True)
     return {
         "seed": seed,
         "trainer": trainer,

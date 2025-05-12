@@ -3,49 +3,43 @@ import jax
 import jax.numpy as jnp
 import jax.random as jr
 
-from jaxtyping import Array, Float, PRNGKeyArray
+from jaxtyping import Array, Float
 import distrax
 
 
 class MLP(eqx.Module):
-    """Multi-Layer Perceptron (MLP) neural network model."""
-
     layers: list
     output_scale: float
     use_stereographic_proj_norm: bool
 
     def __init__(
         self,
-        layer_sizes,
-        key,
         *,
+        layer_sizes: list[int],
+        key: int,
         output_scale: float,
         use_stereographic_proj_norm: bool,
     ):
-        """
-        Initialize the MLP model.
-
-        Args:
-            layer_sizes: A list of integers representing the sizes of each layer in the MLP.
-            key: The JAX random key used for initialization.
-        """
-
+        key = jr.key(key)
         self.layers = []
         for feat_in, feat_out in zip(layer_sizes[:-2], layer_sizes[1:-1]):
-            key, subkey = jax.random.split(key)
+            key, subkey = jr.split(key)
             self.layers.append(
                 eqx.nn.Sequential([
-                    eqx.nn.Linear(feat_in, feat_out, use_bias=True, key=subkey),
+                    eqx.nn.Linear(feat_in, feat_out, key=subkey),
                     eqx.nn.LayerNorm(shape=(feat_out, )),
                     lambda x, key: jax.nn.relu(x),
                 ])
             )
 
-        key, subkey = jax.random.split(key)
+        key, subkey = jr.split(key)
+        if use_stereographic_proj_norm:
+            assert layer_sizes[-1] - 1 > 0
         self.layers.append(
             eqx.nn.Linear(layer_sizes[-2], 
-                          layer_sizes[-1] - 1 if use_stereographic_proj_norm else layer_sizes[-1], 
-                          use_bias=True, 
+                          layer_sizes[-1] - 1 
+                          if use_stereographic_proj_norm 
+                          else layer_sizes[-1], 
                           key=subkey)
         )
         self.output_scale = output_scale
@@ -78,7 +72,7 @@ class AttentionBlock(eqx.Module):
         input_shape: int,
         hidden_dim: int,
         num_heads: int,
-        key: PRNGKeyArray,
+        key: jax.Array,
     ):
         key1, key2, key3 = jr.split(key, 3)
 
@@ -118,6 +112,7 @@ class MyTransformer(eqx.Module):
 
     def __init__(
         self,
+        *,
         in_dim: int,
         sequence_len: int,
         embedding_dim: int,
@@ -126,11 +121,10 @@ class MyTransformer(eqx.Module):
         num_layers: int,
         num_classes: int,
         key: int,
-        *,
         output_scale: float,
         use_stereographic_proj_norm: bool,
     ):
-        key = jax.random.PRNGKey(key)
+        key = jr.key(key)
         key1, key2 = jr.split(key, 2)
         self.linear1 = eqx.nn.Sequential([
             eqx.nn.Linear(in_dim, embedding_dim, key=key1),
@@ -149,12 +143,16 @@ class MyTransformer(eqx.Module):
                            key2)
             for _ in range(self.num_layers)
         ]
+        if use_stereographic_proj_norm:
+            assert num_classes - 1 > 0
         self.linear2 = eqx.nn.Sequential([
             eqx.nn.Linear(embedding_dim, embedding_dim, key=key1),
             eqx.nn.LayerNorm((embedding_dim, )),
             lambda x, key: jax.nn.gelu(x),
             eqx.nn.Linear(embedding_dim, 
-                          num_classes - 1 if use_stereographic_proj_norm else num_classes, 
+                          num_classes - 1 
+                          if use_stereographic_proj_norm 
+                          else num_classes, 
                           key=key1),
         ])
         
@@ -167,11 +165,7 @@ class MyTransformer(eqx.Module):
         last_one = (1 - norm_sq) / (1 + norm_sq)
         return jnp.concat([x, last_one], axis=-1)
 
-    def __call__(
-        self,
-        x: Float[Array, "channels height width"],
-        key: PRNGKeyArray,
-    ) -> Float[Array, "num_classes"]:
+    def __call__(self, x, key: jax.Array):
         x = self.linear1(x)  # (in_dim, ) -> (embedding_dim, )
         x = x.reshape(self.sequence_len, -1)
 
@@ -192,6 +186,7 @@ class RealNVP(eqx.Module):
     loc_nets: list[eqx.nn.Sequential]
 
     def __init__(self, 
+                 *,
                  iters: int,
                  key: int, 
                  hidden_dim: int):
@@ -235,20 +230,20 @@ class RealNVP(eqx.Module):
         return distrax.MultivariateNormalDiag(loc=jnp.zeros(2), 
                                               scale_diag=jnp.ones(2))
 
-    @eqx.filter_jit
-    def g(self, z, cond):
-        x = z
-        for m, l, s in zip(self.masks, 
-                           self.loc_nets, 
-                           self.scale_nets,
-                           strict=True):
-            m = jnp.array(m)
-            x_ = x * m
-            x_w_cond = jnp.concat([x_, cond], axis=-1)
-            scale = s(x_w_cond) * (1 - m)
-            loc = l(x_w_cond) * (1 - m)
-            x = x_ + (1 - m) * (x * jnp.exp(scale) + loc)
-        return x
+    # @eqx.filter_jit
+    # def g(self, z, cond):
+    #     x = z
+    #     for m, l, s in zip(self.masks, 
+    #                        self.loc_nets, 
+    #                        self.scale_nets,
+    #                        strict=True):
+    #         m = jnp.array(m)
+    #         x_ = x * m
+    #         x_w_cond = jnp.concat([x_, cond], axis=-1)
+    #         scale = s(x_w_cond) * (1 - m)
+    #         loc = l(x_w_cond) * (1 - m)
+    #         x = x_ + (1 - m) * (x * jnp.exp(scale) + loc)
+    #     return x
 
     @eqx.filter_jit
     def f(self, x, cond):
@@ -277,3 +272,83 @@ class RealNVP(eqx.Module):
         assert cond.ndim == 1
         assert cond.shape[0] == 1
         return jax.vmap(self.log_prob, in_axes=(0, None))(eval_pts, cond).squeeze(-1)
+
+
+class CNN(eqx.Module):
+    layers: list
+
+    def __init__(self, key: jax.Array):
+        keys = jr.split(key, 2)
+        self.layers = [
+            eqx.nn.Conv2d(1, 3, kernel_size=4, key=keys[0]),
+            eqx.nn.MaxPool2d(kernel_size=2),
+            jax.nn.relu,
+            jnp.ravel,
+            eqx.nn.Linear(432, 256, key=keys[1]),
+        ]
+
+    def __call__(self, x):
+        for layer in self.layers:
+            x = layer(x)
+        return x
+
+
+class MyImageTransformer(eqx.Module):
+    cnn: eqx.Module
+    attention_blocks: list[AttentionBlock]
+    output_linear: eqx.nn.Linear
+    output_scale: float
+    use_stereographic_proj_norm: bool
+
+    def __init__(
+        self,
+        *,
+        embedding_dim: int,
+        hidden_dim: int,
+        num_heads: int,
+        num_layers: int,
+        num_classes: int,
+        key: int,
+        output_scale: float,
+        use_stereographic_proj_norm: bool,
+    ):
+        key = jr.key(key)
+        keys = jr.split(key, 3)
+        self.cnn = CNN(keys[0])
+
+        self.attention_blocks = [
+            AttentionBlock(embedding_dim, hidden_dim, num_heads, keys[1])
+            for _ in range(num_layers)
+        ]
+
+        if use_stereographic_proj_norm:
+            assert num_classes - 1 > 0
+        self.output_linear = eqx.nn.Linear(embedding_dim, 
+                                           num_classes - 1
+                                           if use_stereographic_proj_norm
+                                           else num_classes, 
+                                           key=keys[2])
+        
+        self.output_scale = output_scale
+        self.use_stereographic_proj_norm = use_stereographic_proj_norm
+
+    def stereographic_projection(self, x):
+        norm_sq = (x ** 2).sum(axis=-1, keepdims=True)
+        x = 2 * x / (1 + norm_sq)
+        last_one = (1 - norm_sq) / (1 + norm_sq)
+        return jnp.concat([x, last_one], axis=-1)
+
+    def __call__(self, x, key: jax.Array):
+        x = self.cnn(x)
+        x = x.reshape(1, -1)
+
+        for block in self.attention_blocks:
+            x = block(x)
+
+        x = x.reshape(-1)
+        x = self.output_linear(x)
+        if self.use_stereographic_proj_norm:
+            return self.stereographic_projection(x) * self.output_scale
+        else:
+            return x * self.output_scale
+

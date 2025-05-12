@@ -11,9 +11,9 @@ import math
 
 from pathlib import Path
 
-from new_ald_vi.simulate_data import BandsSimulator, RingSimulator, SpiralSimulator
+from new_ald_vi.simulate_data import BandsSimulator, RingSimulator, SpiralSimulator, StarImageSimulator
 from new_ald_vi.ckpt_manager import load_model
-from new_ald_vi.setup import Adaptive2DTrainer
+from new_ald_vi.setup import Adaptive2DTrainer, AdaptiveObjectDetectionTrainer
 
 
 @hydra.main(version_base=None, config_path="./configs", config_name=None)
@@ -50,6 +50,11 @@ def main(cfg):
         data_simulator = RingSimulator(sigma=0.1)
     elif task == "spiral":
         data_simulator = SpiralSimulator(sigma=0.01)
+    elif task == "object_detection":
+        data_simulator = StarImageSimulator(img_slen=16, 
+                                            max_objects=2, 
+                                            psf_stdev=1.0, 
+                                            background_intensity=100.0)
     else:
         raise NotImplementedError()
 
@@ -64,35 +69,61 @@ def main(cfg):
                                 "n_pts1 n_pts2 two -> (n_pts1 n_pts2) two")
     
     _latent_variables, y = data_simulator.generate_data_favi(1, seed=jr.key(7272))
-    infer_dict = Adaptive2DTrainer.run_infer(adaptive_coeff_model, 
-                                                adaptive_suff_model, 
-                                                eval_pts=eval_pts, 
-                                                y=y, 
-                                                key=None)
+    match task:
+        case "bands" | "ring" | "spiral":
+            infer_dict = Adaptive2DTrainer.run_infer(adaptive_coeff_model, 
+                                                        adaptive_suff_model, 
+                                                        eval_pts=eval_pts, 
+                                                        y=y, 
+                                                        key=None)
+        case "object_detection":
+            infer_dict = AdaptiveObjectDetectionTrainer.run_infer(adaptive_coeff_model, 
+                                                                    adaptive_suff_model, 
+                                                                    eval_pts=eval_pts, 
+                                                                    y=y, 
+                                                                    key=None)
+        case _:
+            raise NotImplementedError()
+    
     bvec = infer_dict["bvec"]
     b_fn_max = jnp.max(bvec).item()
     b_fn_min = jnp.min(bvec).item()
     bvec = bvec.T.reshape(-1, val_n_pts, val_n_pts)  # (b_fn, n_pts, n_pts)
     n_b_fn = bvec.shape[0]
 
-    if n_b_fn <= 20:
+    if n_b_fn < 20:
         b_fn_plot_ncols = math.floor(math.sqrt(n_b_fn))
         b_fn_plot_nrows = b_fn_plot_ncols
-        assert b_fn_plot_ncols * b_fn_plot_nrows == n_b_fn
+        if b_fn_plot_ncols * b_fn_plot_nrows != n_b_fn:
+            b_fn_plot_ncols += 1
+        assert b_fn_plot_ncols * b_fn_plot_nrows >= n_b_fn
         fig, axes = plt.subplots(ncols=b_fn_plot_ncols, nrows=b_fn_plot_nrows, 
-                                figsize=(b_fn_plot_ncols * 1.0, b_fn_plot_nrows * 1.1),
+                                figsize=(b_fn_plot_ncols * 1.1, b_fn_plot_nrows * 1.0)
+                                        if b_fn_plot_nrows >= 2
+                                        else (b_fn_plot_ncols * 1.1, b_fn_plot_nrows * 2.0),
                                 constrained_layout=True)
         for b_fn_index, ax in enumerate(axes.flatten()):
+            if b_fn_index >= n_b_fn:
+                break
             im = ax.imshow(jnp.rot90(bvec[b_fn_index]), vmin=b_fn_min, vmax=b_fn_max)
             ax.set_xticks([])
             ax.set_yticks([])
-            ax.set_title(f"Basis Function: {b_fn_index + 1}")
+            # ax.set_title(f"Dim: {b_fn_index + 1}", fontsize=font_size * 0.6)
+            ax.text(0.05, 0.95, f"{b_fn_index + 1}", 
+                    transform=ax.transAxes, 
+                    fontsize=8,
+                    verticalalignment="top",
+                    horizontalalignment="left",
+                    bbox=dict(boxstyle="square", 
+                              facecolor="white", 
+                              edgecolor="black", 
+                              alpha=0.8))
         cbar = fig.colorbar(im, ax=axes, orientation="horizontal", fraction=0.05, pad=0.07)
         cbar.set_label("Basis Function Value")
         cbar.minorticks_on()
     else: # draw a sub plot if there are too many basis functions
         fig, axes = plt.subplots(ncols=5, nrows=4, 
-                                figsize=(5 * 1.0, 4 * 1.1),
+                                figsize=(5 * 1.1, 4 * 1.0),
                                 constrained_layout=True)
         for b_fn_index, ax in enumerate(axes.flatten()):
             if b_fn_index >= 20:
@@ -100,7 +131,16 @@ def main(cfg):
             im = ax.imshow(jnp.rot90(bvec[b_fn_index]), vmin=b_fn_min, vmax=b_fn_max)
             ax.set_xticks([])
             ax.set_yticks([])
-            ax.set_title(f"Basis Function: {b_fn_index + 1}")
+            # ax.set_title(f"Dim: {b_fn_index + 1}", fontsize=font_size * 0.6)
+            ax.text(0.05, 0.95, f"{b_fn_index + 1}", 
+                    transform=ax.transAxes, 
+                    fontsize=8,
+                    verticalalignment="top",
+                    horizontalalignment="left",
+                    bbox=dict(boxstyle="square", 
+                              facecolor="white", 
+                              edgecolor="black", 
+                              alpha=0.8))
         cbar = fig.colorbar(im, ax=axes, orientation="horizontal", fraction=0.05, pad=0.07)
         cbar.set_label("Basis Function Value")
         cbar.minorticks_on()

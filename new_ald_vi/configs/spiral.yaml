@@ -6,7 +6,7 @@ method: null
 seed: 7272
 batch_size: 1024
 val_batch_size: 1024
-total_epochs: 100
+total_epochs: 50
 
 val_grid_start_point: -3
 val_grid_end_point: 3

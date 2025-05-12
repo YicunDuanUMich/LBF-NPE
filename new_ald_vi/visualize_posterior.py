@@ -119,8 +119,10 @@ def main(cfg):
         mdn_pred_d = mdn_pred_d / mdn_pred_d.sum()
         
         true_lps = data_simulator.log_post(sub_y, eval_pts)  # (n_pts * n_pts)
-        true_lps = true_lps.view(X.shape)
-        true_d = true_lps.exp()
+        true_lps = einops.rearrange(true_lps, 
+                                    "(n_pts1 n_pts2) -> n_pts1 n_pts2", 
+                                    n_pts1=val_dummy_grid.shape[0])
+        true_d = jnp.exp(true_lps)
         true_d = true_d / true_d.sum()
 
         row_axes[0].pcolormesh(X, Y, gaussian_filter(adaptive_pred_d, sigma=0.01))

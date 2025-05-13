@@ -35,11 +35,37 @@ suff_model_optimizer_type: adamw
 suff_model_optimizer_kwargs:
   learning_rate: 1e-5
 
+# coeff_model:
+#   _target_: new_ald_vi.network.MLP
+#   layer_sizes: 
+#     - 1
+#     - 128
+#     - 128
+#     - 128
+#     - 128
+#     - ${adaptive_n_basis_fcns}
+#   key: 123
+#   output_scale: 3.0
+#   use_stereographic_proj_norm: ${adaptive_use_stereographic_proj_norm}
+
+
+# suff_model:
+#   _target_: new_ald_vi.network.MLP
+#   layer_sizes: 
+#     - 2
+#     - 128
+#     - 128
+#     - 128
+#     - 128
+#     - ${adaptive_n_basis_fcns}
+#   key: 456
+#   output_scale: 3.0
+#   use_stereographic_proj_norm: ${adaptive_use_stereographic_proj_norm}
+
 coeff_model:
-  _target_: two_dim_examples.spiral.network.MyTransformer
+  _target_: new_ald_vi.network.MyTransformer
   in_dim: 1
   sequence_len: 8
-  embedding_dim: 128
   hidden_dim: 128
   num_heads: 4
   num_layers: 8
@@ -50,10 +76,9 @@ coeff_model:
 
 
 suff_model:
-  _target_: two_dim_examples.spiral.network.MyTransformer
+  _target_: new_ald_vi.network.MyTransformer
   in_dim: 2
   sequence_len: 8
-  embedding_dim: 128
   hidden_dim: 128
   num_heads: 4
   num_layers: 8
@@ -70,7 +95,7 @@ mdn_model_optimizer_kwargs:
   learning_rate: 1e-5
 
 mdn_model:
-  _target_: two_dim_examples.spiral.network.MyTransformer
+  _target_: new_ald_vi.network.MyTransformer
   in_dim: 1
   sequence_len: 8
   embedding_dim: 128
@@ -92,7 +117,7 @@ nf_model_optimizer_kwargs:
   learning_rate: 1e-5
 
 nf_model:
-  _target_: two_dim_examples.spiral.network.RealNVP
+  _target_: new_ald_vi.network.RealNVP
   iters: 10
   key: 123
   hidden_dim: 128

@@ -4,15 +4,12 @@ import jax.random as jr
 import distrax
 import einops
 import math
+from dataclasses import dataclass, field
 
 from new_ald_vi.image_simulator import ImageAttributes
 
-class TwoDimSimulator:
-    def __init__(self, name, sigma):
-        self.name = name
-        self.epsilon = 1e-5
-        self.sigma = sigma
 
+class DataSimulator:
     def generate_data_favi(self, batch_size, *, seed):
         raise NotImplementedError()
     
@@ -25,11 +22,16 @@ class TwoDimSimulator:
     def grid_mask(self, theta_grid):
         raise NotImplementedError()
 
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True)
+class DataSimulatorDataClass(DataSimulator):
+    epsilon: float = field(default=1e-5, metadata=dict(static=True))
+    sigma: float = field(metadata=dict(static=True))
 
-class BandsSimulator(TwoDimSimulator):
-    def __init__(self, sigma):
-        super().__init__(name="bands", sigma=sigma)
 
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True)
+class BandsSimulator(DataSimulatorDataClass):
     def generate_data_favi(self, batch_size, *, seed):
         seeds = jr.split(seed, 2)
         theta = distrax.Uniform(jnp.array([-1.0, -1.0]), 
@@ -47,10 +49,9 @@ class BandsSimulator(TwoDimSimulator):
                        (theta_grid < 1.0 + self.epsilon), axis=-1)
 
 
-class RingSimulator(TwoDimSimulator):
-    def __init__(self, sigma):
-        super().__init__(name="ring", sigma=sigma)
-
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True)
+class RingSimulator(DataSimulatorDataClass):
     def generate_data_favi(self, batch_size, *, seed):
         seeds = jr.split(seed, 2)
         theta = distrax.Uniform(jnp.array([-1.0, -1.0]), 
@@ -68,10 +69,32 @@ class RingSimulator(TwoDimSimulator):
                        (theta_grid < 1.0 + self.epsilon), axis=-1)
     
 
-class SpiralSimulator(TwoDimSimulator):
-    def __init__(self, sigma):
-        super().__init__(name="spiral", sigma=sigma)
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True)
+class HighDimRingSimulator(DataSimulatorDataClass):
+    dim: int = field(metadata=dict(static=True))
 
+    def generate_data_favi(self, batch_size, *, seed):
+        seeds = jr.split(seed, 2)
+        theta = distrax.Uniform(jnp.array([0.0] * self.dim), 
+                                jnp.array([1.0] * self.dim)).sample(seed=seeds[0], 
+                                                                    sample_shape=(batch_size,))
+        r = jnp.sum(jnp.square(theta), axis=-1)
+        y = distrax.Normal(r, self.sigma).sample(seed=seeds[1]).reshape(-1, 1)
+        return {"theta": theta}, y
+    
+    def _log_post(self, *, obs, theta_grid):
+        r = jnp.sum(jnp.square(theta_grid), axis=-1)
+        return distrax.Normal(obs, self.sigma).log_prob(r)
+    
+    def grid_mask(self, theta_grid):
+        return jnp.all((theta_grid > 0.0 - self.epsilon) & \
+                       (theta_grid < 1.0 + self.epsilon), axis=-1)
+    
+
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True)
+class SpiralSimulator(DataSimulatorDataClass):
     def generate_data_favi(self, batch_size, *, seed):
         seeds = jr.split(seed, 3)
         angle = distrax.Uniform(0.0, 2 * jnp.pi).sample(seed=seeds[0], sample_shape=(batch_size,))
@@ -103,14 +126,12 @@ class SpiralSimulator(TwoDimSimulator):
         return (b_hats > 0.1 - self.epsilon) & (b_hats < 0.5 + self.epsilon)
 
 
-class StarImageSimulator(TwoDimSimulator):
+class StarImageSimulator(DataSimulator):
     def __init__(self, 
                  img_slen, 
                  max_objects, 
                  psf_stdev, 
                  background_intensity):
-        super().__init__(name="star_image", sigma=None)
-
         self.image_attributes = ImageAttributes(
             img_height=img_slen,
             img_width=img_slen,

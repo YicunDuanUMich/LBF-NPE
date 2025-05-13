@@ -26,6 +26,21 @@ CUDA_VISIBLE_DEVICES=5 python runner.py -cn ring method=adaptive exp_name=exp_05
     adaptive_n_basis_fcns=20
 
 
+# mlp exp with 4 layers
+CUDA_VISIBLE_DEVICES=7 python runner.py -cn bands method=adaptive exp_name=exp_05-12-1
+CUDA_VISIBLE_DEVICES=6 python runner.py -cn ring method=adaptive exp_name=exp_05-12-2
+CUDA_VISIBLE_DEVICES=5 python runner.py -cn spiral method=adaptive exp_name=exp_05-12-3
+# mlp with 8 layers
+CUDA_VISIBLE_DEVICES=4 python runner.py -cn spiral method=adaptive exp_name=exp_05-12-4
+CUDA_VISIBLE_DEVICES=5 python runner.py -cn spiral method=adaptive exp_name=exp_05-12-6 seed=9292
+# new transformer
+CUDA_VISIBLE_DEVICES=7 python runner.py -cn object_detection method=adaptive exp_name=exp_05-12-5 \
+    adaptive_n_basis_fcns=64
+# mlp with 12 layers
+CUDA_VISIBLE_DEVICES=6 python runner.py -cn spiral method=adaptive exp_name=exp_05-12-7
+# mlp with 12 layers and skip connection
+CUDA_VISIBLE_DEVICES=3 python runner.py -cn spiral method=adaptive exp_name=exp_05-12-8
+
 # CUDA_VISIBLE_DEVICES=6 python runner.py -cn spiral method=mdn exp_name=exp_05-03-2
 
 # CUDA_VISIBLE_DEVICES=5 python runner.py -cn bands method=adaptive exp_name=exp_05-03-3
@@ -131,3 +146,7 @@ CUDA_VISIBLE_DEVICES=4 python visualize_ring_dim_effect.py -cn ring \
     +adaptive_suff_ckpt_3_name=exp_05-11-9_suff_model.obj \
     +adaptive_coeff_ckpt_4_name=exp_05-11-10_coeff_model.obj \
     +adaptive_suff_ckpt_4_name=exp_05-11-10_suff_model.obj
+
+
+CUDA_VISIBLE_DEVICES=7 python runner.py -cn high_dim_ring exp_name=exp_05-13-1
+CUDA_VISIBLE_DEVICES=6 python runner.py -cn high_dim_ring exp_name=exp_05-13-2 val_grid_one_side_n_pts=50

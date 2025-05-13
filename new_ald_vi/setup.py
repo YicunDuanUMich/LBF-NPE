@@ -5,6 +5,8 @@ import math
 import einops
 import hydra
 import numpy as np
+import itertools
+import tqdm
 
 import equinox as eqx
 import jax
@@ -22,7 +24,12 @@ from jaxtyping import PyTree
 from scipy.ndimage import gaussian_filter
 
 from new_ald_vi.ckpt_manager import AdaptiveCKPTManager, MDNCKPTManager, NFCKPTManager
-from new_ald_vi.simulate_data import TwoDimSimulator, BandsSimulator, RingSimulator, SpiralSimulator, StarImageSimulator
+from new_ald_vi.simulate_data import (DataSimulator, 
+                                      BandsSimulator, 
+                                      RingSimulator, 
+                                      SpiralSimulator, 
+                                      StarImageSimulator,
+                                      HighDimRingSimulator)
 
 
 def kl_div(p: jax.Array, q: jax.Array, eps=1e-5):
@@ -31,13 +38,13 @@ def kl_div(p: jax.Array, q: jax.Array, eps=1e-5):
 
 class TwoDTrainer:
     def train_step(self, 
-                   data_simulator: TwoDimSimulator, 
+                   data_simulator: DataSimulator, 
                    log_writer: SummaryWriter): 
         raise NotImplementedError()
     
     def val_step(self, 
                  seed: jax.Array,
-                 data_simulator: TwoDimSimulator,
+                 data_simulator: DataSimulator,
                  log_writer: SummaryWriter):
         raise NotImplementedError()
     
@@ -217,7 +224,7 @@ class Adaptive2DTrainer(TwoDTrainer):
         return eval_pts
 
     def train_step(self, 
-                   data_simulator: TwoDimSimulator, 
+                   data_simulator: DataSimulator, 
                    log_writer: SummaryWriter):  
         for _ in range(self.k1):
             latent_variables, y = data_simulator.generate_data_favi(self.batch_size, seed=self.key)
@@ -324,7 +331,7 @@ class Adaptive2DTrainer(TwoDTrainer):
 
     def val_step(self, 
                  seed: jax.Array,
-                 data_simulator: TwoDimSimulator,
+                 data_simulator: DataSimulator,
                  log_writer: SummaryWriter):
         latent_variables, y = data_simulator.generate_data_favi(self.val_batch_size, seed=seed)
         theta = latent_variables["theta"]
@@ -394,6 +401,273 @@ class Adaptive2DTrainer(TwoDTrainer):
 
 @jax.tree_util.register_dataclass
 @dataclass(kw_only=True)
+class AdaptiveHighDTrainer(Adaptive2DTrainer):
+    train_grid_start_point: float = field(metadata=dict(static=True))
+    train_grid_end_point: float = field(metadata=dict(static=True))
+    train_grid_n_pts: int = field(metadata=dict(static=True))
+    val_grid_start_point: float = field(metadata=dict(static=True))
+    val_grid_end_point: float = field(metadata=dict(static=True))
+    val_grid_one_side_n_pts: int = field(metadata=dict(static=True))
+    coord_dim: int = field(metadata=dict(static=True))
+
+    @classmethod
+    def create(cls, cfg):
+        new_obj = super().create(cfg)
+        assert not new_obj.use_loss_weight
+        new_obj.train_grid_start_point = cfg.adaptive_train_grid_start_point
+        new_obj.train_grid_end_point = cfg.adaptive_train_grid_end_point
+        new_obj.train_grid_n_pts = cfg.adaptive_train_grid_n_pts
+        new_obj.val_grid_start_point = cfg.val_grid_start_point
+        new_obj.val_grid_end_point = cfg.val_grid_end_point
+        new_obj.val_grid_one_side_n_pts = cfg.val_grid_one_side_n_pts
+        new_obj.coord_dim = cfg.coord_dim
+        assert new_obj.coord_dim > 2
+        new_obj.dummy_grid = None
+        new_obj.val_dummy_grid = None
+        return new_obj
+    
+    @property
+    @eqx.filter_jit
+    def train_eval_pts(self):
+        raise NotImplementedError()
+    
+    @eqx.filter_jit
+    def get_train_eval_pts(self):
+        return jr.uniform(self.key,
+                            (self.train_grid_n_pts, self.coord_dim),
+                            minval=self.train_grid_start_point,
+                            maxval=self.train_grid_end_point)
+    
+    @eqx.filter_jit
+    def loss_comp(self, model, theta, y):
+        eval_pts = self.get_train_eval_pts()
+    
+        # compute the integral first
+        infer_dict = self.run_infer(model, self.suff_model, eval_pts, y, self.key)
+        integrals = infer_dict["pred_densities"].sum(axis=(-1, -2))  # (b, )
+
+        # compute the dot product next
+        bvec_true = jax.vmap(self.suff_model.__call__, in_axes=(0, None))(theta, self.key)  # (b, b_fn)
+        nums = jnp.sum(bvec_true * infer_dict["coeffs"], axis=-1)  # (b, )
+        nums = jnp.clip(nums, min=-10.0, max=10.0)
+        return (-1 * nums + jnp.log(integrals)).mean()
+    
+    @eqx.filter_jit
+    def suff_loss_comp(self, suff_model, theta, y):
+        eval_pts = self.get_train_eval_pts()
+    
+        # compute the integral first
+        infer_dict = self.run_infer(self.model, suff_model, eval_pts, y, self.key)
+        integrals = infer_dict["pred_densities"].sum(axis=(-1, -2))  # (b, )
+
+        # compute the dot product next
+        bvec_true = jax.vmap(suff_model.__call__, in_axes=(0, None))(theta, self.key)  # (b, b_fn)
+        nums = jnp.sum(bvec_true * infer_dict["coeffs"], axis=-1)  # (b, )
+        nums = jnp.clip(nums, min=-10.0, max=10.0)
+        return (-1 * nums + jnp.log(integrals)).mean()
+
+    @property
+    def val_n_pts(self):
+        raise NotImplementedError()
+
+    @property
+    def val_eval_pts(self):
+        raise NotImplementedError()
+    
+    # jitting this function will cause muliple compilations; it's a tradeoff
+    @eqx.filter_jit
+    def get_val_eval_pts(self, fixed_dim1: int, fixed_dim2: int, repeats_per_pt: int):
+        val_dummy_grid = jnp.linspace(self.val_grid_start_point, 
+                                      self.val_grid_end_point,
+                                      self.val_grid_one_side_n_pts)
+        eval_pts = jnp.stack(
+            jnp.meshgrid(val_dummy_grid, val_dummy_grid, indexing="ij"), 
+            axis=-1)  # (n_pts, n_pts, 2)
+        eval_pts = einops.repeat(eval_pts, 
+                                "n_pts1 n_pts2 two -> r (n_pts1 n_pts2) two",
+                                r=repeats_per_pt)
+        full_eval_pts = jr.uniform(self.key,
+                                    (repeats_per_pt, eval_pts.shape[1], self.coord_dim),
+                                    minval=self.val_grid_start_point,
+                                    maxval=self.val_grid_end_point)
+        full_eval_pts = full_eval_pts.at[:, :, fixed_dim1].set(eval_pts[:, :, 0])
+        full_eval_pts = full_eval_pts.at[:, :, fixed_dim2].set(eval_pts[:, :, 1])
+        return full_eval_pts  # (r, n_pts * n_pts, coord_dim)
+    
+    def get_val_true_densities(self, theta, y, log_post_fn):
+        raise NotImplementedError()
+    
+    @eqx.filter_jit
+    def get_val_true_densities(self, theta, y, log_post_fn, val_eval_pts):
+        vmap_log_post_fn = jax.vmap(
+            jax.vmap(log_post_fn, in_axes=(None, 0)), 
+            in_axes=(0, None))
+        true_lps = vmap_log_post_fn(y, val_eval_pts)  # (b, r, n_pts * n_pts)
+        true_densities = jnp.exp(true_lps).sum(axis=1)  # (b, n_pts * n_pts)
+        true_densities = einops.rearrange(true_densities,
+                                          "b (n_pts1 n_pts2) -> b n_pts1 n_pts2",
+                                          n_pts1=self.val_grid_one_side_n_pts, 
+                                          n_pts2=self.val_grid_one_side_n_pts)
+        return true_densities
+
+    @eqx.filter_jit
+    def get_val_pred_densities(self, y, val_eval_pts):
+        if val_eval_pts.shape[0] > 20:  # avoid out of memory
+            def scan_fn(sum_pd, sub_val_eval_pts):
+                output = self.run_infer(self.model, 
+                                        self.suff_model, 
+                                        sub_val_eval_pts, 
+                                        y, 
+                                        self.key)
+                return sum_pd + output["pred_densities"], None
+            return jax.lax.scan(scan_fn, 
+                                jnp.zeros((y.shape[0], 
+                                            self.val_grid_one_side_n_pts, 
+                                            self.val_grid_one_side_n_pts)), 
+                                val_eval_pts)[0]
+
+        vmap_run_infer = jax.vmap(self.run_infer, 
+                                  in_axes=(None, None, 0, None, None),
+                                  out_axes={
+                                      "bvec": 1,
+                                      "coeffs": 1,
+                                      "pred_densities": 1,
+                                  })
+        out_dict = vmap_run_infer(self.model, 
+                                  self.suff_model, 
+                                  val_eval_pts, 
+                                  y, 
+                                  self.key)
+        return out_dict["pred_densities"].sum(axis=1)
+    
+    def val_draw_postd_calc_kl(self, 
+                                pred_densities, 
+                                true_densities, 
+                                theta,
+                                log_writer: SummaryWriter):
+        raise NotImplementedError()
+    
+    def val_draw_postd_calc_kl(self, 
+                                pred_densities, 
+                                true_densities, 
+                                fixed_dim1,
+                                fixed_dim2,
+                                theta,
+                                log_writer: SummaryWriter,
+                                num_record_obs: int):
+        val_dummy_grid = jnp.linspace(self.val_grid_start_point, 
+                                      self.val_grid_end_point,
+                                      self.val_grid_one_side_n_pts)
+        X, Y = jnp.meshgrid(val_dummy_grid, val_dummy_grid, indexing="ij")  # (n_pts, n_pts)
+        kl_div_dict = {
+            "forward_kl_div": [],
+            "reverse_kl_div": [],
+            "forward_kl_div_d1": [],
+            "reverse_kl_div_d1": [],
+            "forward_kl_div_d2": [],
+            "reverse_kl_div_d2": [],
+        }
+        for i in range(pred_densities.shape[0]):
+            pred_d = pred_densities[i]
+            assert pred_d.shape == X.shape
+            pred_norm_d = pred_d / jnp.sum(pred_d)
+            pred_norm_d1 = jnp.sum(pred_norm_d, axis=-1)
+            pred_norm_d2 = jnp.sum(pred_norm_d, axis=-2)
+
+            true_d = true_densities[i]
+            assert true_d.shape == X.shape
+            true_norm_d = true_d / jnp.sum(true_d)
+            true_norm_d1 = jnp.sum(true_norm_d, axis=-1)
+            true_norm_d2 = jnp.sum(true_norm_d, axis=-2)
+
+            kl_div_dict["forward_kl_div"].append(kl_div(p=true_norm_d, q=pred_norm_d))
+            kl_div_dict["reverse_kl_div"].append(kl_div(p=pred_norm_d, q=true_norm_d))
+            kl_div_dict["forward_kl_div_d1"].append(kl_div(p=true_norm_d1, q=pred_norm_d1))
+            kl_div_dict["reverse_kl_div_d1"].append(kl_div(p=pred_norm_d1, q=true_norm_d1))
+            kl_div_dict["forward_kl_div_d2"].append(kl_div(p=true_norm_d2, q=pred_norm_d2))
+            kl_div_dict["reverse_kl_div_d2"].append(kl_div(p=pred_norm_d2, q=true_norm_d2))
+
+            if i < num_record_obs:
+                fig, ax = plt.subplots(nrows=2, ncols=4, figsize=(20, 10))
+                ax[0, 1].pcolormesh(X, Y, gaussian_filter(pred_norm_d, sigma=0.01))
+                ax[0, 0].plot(pred_norm_d2, val_dummy_grid, c="g")
+                ax[0, 0].invert_xaxis()
+                ax[1, 1].plot(val_dummy_grid, pred_norm_d1, c="g")
+                ax[1, 1].invert_yaxis()
+                ax[0, 0].axhline(theta[i][fixed_dim2], c="r")
+                ax[1, 1].axvline(theta[i][fixed_dim1], c="r")
+                ax[0, 1].axhline(theta[i][fixed_dim2], c="r")
+                ax[0, 1].axvline(theta[i][fixed_dim1], c="r")
+                ax[1, 0].remove()
+                
+                ax[0, 2].pcolormesh(X, Y, true_norm_d)
+                ax[0, 3].plot(true_norm_d2, val_dummy_grid, c="b")
+                ax[1, 2].plot(val_dummy_grid, true_norm_d1, c="b")
+                ax[1, 2].invert_yaxis()
+                ax[1, 3].remove()
+                
+                log_writer.add_figure(f"val/obs_{i:02d}_density_dim_{fixed_dim1:02d}_{fixed_dim2:02d}_fig", 
+                                      fig, 
+                                      global_step=self.global_steps_record["k1_steps"].item())
+                plt.close(fig)
+        
+        avg_kl_div_dict = {
+            k: sum(v).item() / len(v)
+            for k, v in kl_div_dict.items()
+        }
+        for k, v in avg_kl_div_dict.items():
+            log_writer.add_scalar(f"val/avg_{k}_dim_{fixed_dim1:02d}_{fixed_dim2:02d}", 
+                                  v, 
+                                  global_step=self.global_steps_record["k1_steps"].item())
+        return avg_kl_div_dict
+    
+    def val_step(self, 
+                 seed: jax.Array,
+                 data_simulator: DataSimulator,
+                 log_writer: SummaryWriter):
+        latent_variables, y = data_simulator.generate_data_favi(self.val_batch_size, seed=seed)
+        theta = latent_variables["theta"]
+
+        kl_div_dict = {
+            "forward_kl_div": [],
+            "reverse_kl_div": [],
+            "forward_kl_div_d1": [],
+            "reverse_kl_div_d1": [],
+            "forward_kl_div_d2": [],
+            "reverse_kl_div_d2": [],
+        }
+        print("val:", end="")
+        for fixed_dim1, fixed_dim2 in tqdm.tqdm(list(
+            itertools.combinations(range(self.coord_dim), 2)
+            )):
+            val_eval_pts = self.get_val_eval_pts(fixed_dim1, fixed_dim2, 
+                                                 repeats_per_pt=1000)  # (1000, n_pts * n_pts, coord_dim)
+            pred_densities = self.get_val_pred_densities(y, val_eval_pts)
+            true_densities = self.get_val_true_densities(theta, y, data_simulator.log_post, val_eval_pts)
+            cur_kl_div_dict = self.val_draw_postd_calc_kl(pred_densities, 
+                                                            true_densities,
+                                                            fixed_dim1,
+                                                            fixed_dim2,
+                                                            theta,
+                                                            log_writer,
+                                                            num_record_obs=3)
+            for k, v in cur_kl_div_dict.items():
+                kl_div_dict[k].append(v)
+
+        avg_kl_div_dict = {
+            k: sum(v) / len(v)
+            for k, v in kl_div_dict.items()
+        }
+        for k, v in avg_kl_div_dict.items():
+            log_writer.add_scalar(f"val/avg_{k}", 
+                                  v, 
+                                  global_step=self.global_steps_record["k1_steps"].item())
+        return avg_kl_div_dict
+    
+    
+
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True)
 class AdaptiveObjectDetectionTrainer(Adaptive2DTrainer):
     train_grid_start_point: float = field(metadata=dict(static=True))
     train_grid_end_point: float = field(metadata=dict(static=True))
@@ -417,7 +691,7 @@ class AdaptiveObjectDetectionTrainer(Adaptive2DTrainer):
     @eqx.filter_jit
     def loss_comp(self, model, theta, y):
         eval_pts = jr.uniform(self.key,
-                              (self.train_grid_n_pts ** 2, 2),
+                              (self.train_grid_n_pts, 2),
                               minval=self.train_grid_start_point,
                               maxval=self.train_grid_end_point)
     
@@ -442,7 +716,7 @@ class AdaptiveObjectDetectionTrainer(Adaptive2DTrainer):
     @eqx.filter_jit
     def suff_loss_comp(self, suff_model, theta, y):
         eval_pts = jr.uniform(self.key,
-                              (self.train_grid_n_pts ** 2, 2),
+                              (self.train_grid_n_pts, 2),
                               minval=self.train_grid_start_point,
                               maxval=self.train_grid_end_point)
     
@@ -517,7 +791,7 @@ class MDN2DTrainer(TwoDTrainer):
         
     def train_step(
         self,
-        data_simulator: TwoDimSimulator,
+        data_simulator: DataSimulator,
         log_writer: SummaryWriter,
     ):  
         for _ in range(self.k):
@@ -607,7 +881,7 @@ class MDN2DTrainer(TwoDTrainer):
     
     def val_step(self, 
                  seed: jax.Array,
-                 data_simulator: TwoDimSimulator,
+                 data_simulator: DataSimulator,
                  log_writer: SummaryWriter):
         latent_variables, y = data_simulator.generate_data_favi(self.val_batch_size, seed=seed)
         theta = latent_variables["theta"]
@@ -667,7 +941,7 @@ class NF2DTrainer(TwoDTrainer):
 
     def train_step(
         self,
-        data_simulator: TwoDimSimulator,
+        data_simulator: DataSimulator,
         log_writer: SummaryWriter,
     ):  
         for _ in range(self.k):
@@ -723,7 +997,7 @@ class NF2DTrainer(TwoDTrainer):
     
     def val_step(self,
                  seed: jax.Array,
-                 data_simulator: TwoDimSimulator,
+                 data_simulator: DataSimulator,
                  log_writer: SummaryWriter):
         latent_variables, y = data_simulator.generate_data_favi(self.val_batch_size, seed=seed)
         theta = latent_variables["theta"]
@@ -776,6 +1050,10 @@ def setup(cfg):
                                             background_intensity=100.0)
         assert method == "adaptive"
         trainer, ckpt_manager = AdaptiveObjectDetectionTrainer.create(cfg), AdaptiveCKPTManager
+    elif task == "high_dim_ring":
+        data_simulator = HighDimRingSimulator(sigma=0.1, dim=cfg.coord_dim)
+        assert method == "adaptive"
+        trainer, ckpt_manager = AdaptiveHighDTrainer.create(cfg), AdaptiveCKPTManager
     else:
         raise NotImplementedError()
     

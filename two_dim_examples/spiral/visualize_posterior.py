@@ -27,7 +27,7 @@ def main(cfg):
         "legend.fontsize": font_size,
         "xtick.labelsize": font_size,
         "ytick.labelsize": font_size,
-        "figure.dpi": 250,  # high-res output
+        "figure.dpi": 300,  # high-res output
         "lines.linewidth": 2.0,
         "lines.markersize": 8,
     })
@@ -136,7 +136,7 @@ def main(cfg):
             ax.set_yticks([])
         row_axes[0].set_ylabel(f"Obs: {sub_y.flatten().item():.2f}")
     
-    axes[0, 0].set_title("Our Method")
+    axes[0, 0].set_title("ACN-VI (ours)")
     axes[0, 1].set_title("Normalizing Flow")
     axes[0, 2].set_title("MDN")
     axes[0, 3].set_title("Truth")

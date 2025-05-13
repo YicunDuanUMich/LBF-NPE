@@ -11,6 +11,7 @@ class MLP(eqx.Module):
     layers: list
     output_scale: float
     use_stereographic_proj_norm: bool
+    use_skip_connection: bool
 
     def __init__(
         self,
@@ -19,6 +20,7 @@ class MLP(eqx.Module):
         key: int,
         output_scale: float,
         use_stereographic_proj_norm: bool,
+        use_skip_connection: bool,
     ):
         key = jr.key(key)
         self.layers = []
@@ -44,6 +46,7 @@ class MLP(eqx.Module):
         )
         self.output_scale = output_scale
         self.use_stereographic_proj_norm = use_stereographic_proj_norm
+        self.use_skip_connection = use_skip_connection
 
     def stereographic_projection(self, x):
         norm_sq = (x ** 2).sum(axis=-1, keepdims=True)
@@ -52,8 +55,14 @@ class MLP(eqx.Module):
         return jnp.concat([x, last_one], axis=-1)
 
     def __call__(self, x, key):
-        for layer in self.layers:
-            x = layer(x)
+        for i, layer in enumerate(self.layers):
+            if not self.use_skip_connection:
+                x = layer(x)
+            else:
+                if i < len(self.layers) - 1 and i > 0:
+                    x = layer(x) + x
+                else:
+                    x = layer(x)
         if self.use_stereographic_proj_norm:
             return self.stereographic_projection(x) * self.output_scale
         else:
@@ -115,7 +124,6 @@ class MyTransformer(eqx.Module):
         *,
         in_dim: int,
         sequence_len: int,
-        embedding_dim: int,
         hidden_dim: int,
         num_heads: int,
         num_layers: int,
@@ -127,29 +135,31 @@ class MyTransformer(eqx.Module):
         key = jr.key(key)
         key1, key2 = jr.split(key, 2)
         self.linear1 = eqx.nn.Sequential([
-            eqx.nn.Linear(in_dim, embedding_dim, key=key1),
-            eqx.nn.LayerNorm((embedding_dim, )),
+            eqx.nn.Linear(in_dim, hidden_dim, key=key1),
+            eqx.nn.LayerNorm((hidden_dim, )),
             lambda x, key: jax.nn.gelu(x),
-            eqx.nn.Linear(embedding_dim, embedding_dim, key=key1),
-            eqx.nn.LayerNorm((embedding_dim, )),
+            eqx.nn.Linear(hidden_dim, hidden_dim, key=key1),
+            eqx.nn.LayerNorm((hidden_dim, )),
             lambda x, key: jax.nn.gelu(x),
         ])
+
         self.num_layers = num_layers
         self.sequence_len = sequence_len
         self.attention_blocks = [
-            AttentionBlock(embedding_dim // self.sequence_len, 
+            AttentionBlock(hidden_dim // self.sequence_len, 
                            hidden_dim // self.sequence_len, 
                            num_heads,  
                            key2)
             for _ in range(self.num_layers)
         ]
+
         if use_stereographic_proj_norm:
             assert num_classes - 1 > 0
         self.linear2 = eqx.nn.Sequential([
-            eqx.nn.Linear(embedding_dim, embedding_dim, key=key1),
-            eqx.nn.LayerNorm((embedding_dim, )),
+            eqx.nn.Linear(hidden_dim, hidden_dim, key=key1),
+            eqx.nn.LayerNorm((hidden_dim, )),
             lambda x, key: jax.nn.gelu(x),
-            eqx.nn.Linear(embedding_dim, 
+            eqx.nn.Linear(hidden_dim, 
                           num_classes - 1 
                           if use_stereographic_proj_norm 
                           else num_classes, 
@@ -277,17 +287,24 @@ class RealNVP(eqx.Module):
 class CNN(eqx.Module):
     layers: list
 
-    def __init__(self, key: jax.Array):
-        keys = jr.split(key, 2)
+    def __init__(self,
+                 *,
+                 output_dim, 
+                 key: jax.Array):
+        keys = jr.split(key, 4)
         self.layers = [
             eqx.nn.Conv2d(1, 3, kernel_size=4, key=keys[0]),
             eqx.nn.MaxPool2d(kernel_size=2),
             jax.nn.relu,
             jnp.ravel,
-            eqx.nn.Linear(432, 256, key=keys[1]),
+            eqx.nn.Linear(144 * 3, output_dim, key=keys[1]),
         ]
 
     def __call__(self, x):
+        assert x.ndim == 3
+        assert x.shape[0] == 1
+        assert x.shape[1] == 16
+        assert x.shape[2] == 16
         for layer in self.layers:
             x = layer(x)
         return x
@@ -295,6 +312,7 @@ class CNN(eqx.Module):
 
 class MyImageTransformer(eqx.Module):
     cnn: eqx.Module
+    sequence_len: int
     attention_blocks: list[AttentionBlock]
     output_linear: eqx.nn.Linear
     output_scale: float
@@ -303,7 +321,7 @@ class MyImageTransformer(eqx.Module):
     def __init__(
         self,
         *,
-        embedding_dim: int,
+        sequence_len: int,
         hidden_dim: int,
         num_heads: int,
         num_layers: int,
@@ -314,16 +332,20 @@ class MyImageTransformer(eqx.Module):
     ):
         key = jr.key(key)
         keys = jr.split(key, 3)
-        self.cnn = CNN(keys[0])
+        self.cnn = CNN(output_dim=hidden_dim, key=keys[0])
 
+        self.sequence_len = sequence_len
         self.attention_blocks = [
-            AttentionBlock(embedding_dim, hidden_dim, num_heads, keys[1])
+            AttentionBlock(hidden_dim // sequence_len, 
+                           hidden_dim // sequence_len, 
+                           num_heads, 
+                           keys[1])
             for _ in range(num_layers)
         ]
 
         if use_stereographic_proj_norm:
             assert num_classes - 1 > 0
-        self.output_linear = eqx.nn.Linear(embedding_dim, 
+        self.output_linear = eqx.nn.Linear(hidden_dim, 
                                            num_classes - 1
                                            if use_stereographic_proj_norm
                                            else num_classes, 
@@ -340,7 +362,7 @@ class MyImageTransformer(eqx.Module):
 
     def __call__(self, x, key: jax.Array):
         x = self.cnn(x)
-        x = x.reshape(1, -1)
+        x = x.reshape(self.sequence_len, -1)
 
         for block in self.attention_blocks:
             x = block(x)

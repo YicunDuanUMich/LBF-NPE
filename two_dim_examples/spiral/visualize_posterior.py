@@ -122,10 +122,10 @@ def main(cfg):
         true_d = true_lps.exp()
         true_d = true_d / true_d.sum()
 
-        row_axes[0].pcolormesh(X, Y, gaussian_filter(adaptive_pred_d, sigma=0.01))
-        row_axes[1].pcolormesh(X, Y, gaussian_filter(nf_pred_d, sigma=0.01))
-        row_axes[2].pcolormesh(X, Y, gaussian_filter(mdn_pred_d, sigma=0.01))
-        row_axes[3].pcolormesh(X, Y, true_d)
+        row_axes[1].pcolormesh(X, Y, gaussian_filter(adaptive_pred_d, sigma=0.01))
+        row_axes[2].pcolormesh(X, Y, gaussian_filter(nf_pred_d, sigma=0.01))
+        row_axes[3].pcolormesh(X, Y, gaussian_filter(mdn_pred_d, sigma=0.01))
+        row_axes[0].pcolormesh(X, Y, true_d)
 
         plot_sub(pred_d=adaptive_pred_d, true_d=true_d, method_name="Our Method", tag_name="adaptive")
         plot_sub(pred_d=nf_pred_d, true_d=true_d, method_name="Normalizing Flow", tag_name="nf")
@@ -136,10 +136,10 @@ def main(cfg):
             ax.set_yticks([])
         row_axes[0].set_ylabel(f"Obs: {sub_y.flatten().item():.2f}")
     
-    axes[0, 0].set_title("ACN-VI (ours)")
-    axes[0, 1].set_title("Normalizing Flow")
-    axes[0, 2].set_title("MDN")
-    axes[0, 3].set_title("Truth")
+    axes[0, 1].set_title("ACN-VI (ours)")
+    axes[0, 2].set_title("Normalizing Flow")
+    axes[0, 3].set_title("MDN")
+    axes[0, 0].set_title("Truth")
 
     fig.savefig(output_dir / f"{task}_posterior_comp.png")
     plt.close(fig)

@@ -37,15 +37,16 @@ def main():
         label = "MDN" if i == 0 else None
         ax.plot(losses[:, 0], gaussian_filter(losses[:, 1], sigma=20.0), 
                 alpha=0.5, color="coral", label=label)
-    ax.axhline(y=0.425, color="dodgerblue", linestyle="dashed")
-    ax.axhline(y=0.165, color="red", linestyle="dashed")
+    # ax.axhline(y=0.425, color="dodgerblue", linestyle="dashed")
+    # ax.axhline(y=0.165, color="red", linestyle="dashed")
     ax.set_xlabel("Training Step")
     ax.set_ylabel("Negative Log Likelihood")
     ax.set_ylim(bottom=0.15, top=0.6)
     ax.set_yticks([0.2, 0.3, 0.4, 0.5, 0.6])
     ax.set_xticks([0, 10_000, 20_000, 30_000, 40_000, 50_000],
                   labels=["0", "10k", "20k", "30k", "40k", "50k"])
-    ax.legend()
+    # ax.legend()
+    ax.set_title("MDN")
     fig.savefig(output_dir / "mdn_loss.png")
     plt.close(fig)
 
@@ -54,14 +55,15 @@ def main():
         label = "Our Method" if i == 0 else None
         ax.plot(losses[:, 0], gaussian_filter(losses[:, 1], sigma=20.0), 
                 alpha=0.2, color="purple", label=label)
-    ax.axhline(y=0.185, color="red", linestyle="dashed")
+    # ax.axhline(y=0.185, color="red", linestyle="dashed")
     ax.set_xlabel("Training Step")
     ax.set_ylabel("Negative Log Likelihood")
     ax.set_ylim(bottom=0.17, top=0.6)
     ax.set_yticks([0.2, 0.3, 0.4, 0.5, 0.6])
     ax.set_xticks([0, 10_000, 20_000, 30_000, 40_000, 50_000],
                   labels=["0", "10k", "20k", "30k", "40k", "50k"])
-    ax.legend()
+    # ax.legend()
+    ax.set_title("CN-VI (ours)")
     fig.savefig(output_dir / "adaptive_loss.png")
     plt.close(fig)
 

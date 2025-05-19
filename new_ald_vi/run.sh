@@ -150,3 +150,19 @@ CUDA_VISIBLE_DEVICES=4 python visualize_ring_dim_effect.py -cn ring \
 
 CUDA_VISIBLE_DEVICES=7 python runner.py -cn high_dim_ring exp_name=exp_05-13-1
 CUDA_VISIBLE_DEVICES=6 python runner.py -cn high_dim_ring exp_name=exp_05-13-2 val_grid_one_side_n_pts=50
+
+# use new loss weight
+CUDA_VISIBLE_DEVICES=7 python runner.py -cn spiral method=adaptive exp_name=exp_05-16-1
+CUDA_VISIBLE_DEVICES=7 python runner.py -cn spiral method=nf exp_name=exp_05-16-2
+CUDA_VISIBLE_DEVICES=6 python runner.py -cn spiral method=nf exp_name=exp_05-16-3 nf_model.iters=5
+
+
+CUDA_VISIBLE_DEVICES=7 python runner.py -cn ring method=adaptive exp_name=exp_05-17-1 \
+    adaptive_n_basis_fcns=4
+
+
+CUDA_VISIBLE_DEVICES=6 python visualize_sampling.py -cn ring \
+    method=adaptive \
+    adaptive_n_basis_fcns=4 \
+    +adaptive_coeff_ckpt_name=exp_05-17-1_coeff_model.obj \
+    +adaptive_suff_ckpt_name=exp_05-17-1_suff_model.obj

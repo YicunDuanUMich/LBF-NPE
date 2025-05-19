@@ -287,7 +287,11 @@ class Adaptive2DTrainer(TwoDTrainer):
         nums = jnp.clip(nums, min=-10.0, max=10.0)
 
         if self.use_loss_weight:
-            dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
+            r = jnp.sqrt((theta ** 2).sum(axis=-1))
+            angle = jnp.atan2(theta[:, 1], theta[:, 0])
+            angle = angle + 2 * jnp.pi * (angle < 0).astype(angle.dtype)
+            dist_loss_weight = 0.1 + 0.8 * jnp.pi * angle * r
+            # dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
         else:
             dist_loss_weight = jnp.ones_like(theta[..., 0])
         return (dist_loss_weight * (-1 * nums + jnp.log(integrals))).mean()
@@ -305,7 +309,11 @@ class Adaptive2DTrainer(TwoDTrainer):
         nums = jnp.clip(nums, min=-10.0, max=10.0)
 
         if self.use_loss_weight:
-            dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
+            r = jnp.sqrt((theta ** 2).sum(axis=-1))
+            angle = jnp.atan2(theta[:, 1], theta[:, 0])
+            angle = angle + 2 * jnp.pi * (angle < 0).astype(angle.dtype)
+            dist_loss_weight = 0.1 + 0.8 * jnp.pi * angle * r
+            # dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
         else:
             dist_loss_weight = jnp.ones_like(theta[..., 0])
         return (dist_loss_weight * (-1 * nums + jnp.log(integrals))).mean()
@@ -974,13 +982,17 @@ class NF2DTrainer(TwoDTrainer):
     def loss_comp(self, model, theta, y):
         log_prob = jax.vmap(model.log_prob, in_axes=(0, 0))(theta, y)
         if self.use_loss_weight:
-            dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
+            r = jnp.sqrt((theta ** 2).sum(axis=-1))
+            angle = jnp.atan2(theta[:, 1], theta[:, 0])
+            angle = angle + 2 * jnp.pi * (angle < 0).astype(angle.dtype)
+            dist_loss_weight = 0.1 + 0.8 * jnp.pi * angle * r
+            # dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
         else:
             dist_loss_weight = jnp.ones_like(theta[..., 0])
         return -1 * (dist_loss_weight * log_prob).mean()
 
     @classmethod
-    @eqx.filter_jit
+    # @eqx.filter_jit
     def run_infer(cls, nf_model, eval_pts, eval_pts_mask, y):
         n_pts = math.floor(math.sqrt(eval_pts.shape[0]))
         pred_densities = []

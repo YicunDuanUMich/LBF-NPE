@@ -166,3 +166,61 @@ CUDA_VISIBLE_DEVICES=6 python visualize_sampling.py -cn ring \
     adaptive_n_basis_fcns=4 \
     +adaptive_coeff_ckpt_name=exp_05-17-1_coeff_model.obj \
     +adaptive_suff_ckpt_name=exp_05-17-1_suff_model.obj
+
+CUDA_VISIBLE_DEVICES=7 python runner.py -cn bands method=adaptive exp_name=exp_05-19-1
+CUDA_VISIBLE_DEVICES=6 python runner.py -cn ring method=adaptive exp_name=exp_05-19-2
+CUDA_VISIBLE_DEVICES=3 python runner.py -cn spiral method=adaptive exp_name=exp_05-19-3
+
+
+CUDA_VISIBLE_DEVICES=2 python visualize_sampling.py -cn bands \
+    method=adaptive \
+    +adaptive_coeff_ckpt_name=exp_05-19-1_coeff_model.obj \
+    +adaptive_suff_ckpt_name=exp_05-19-1_suff_model.obj
+
+CUDA_VISIBLE_DEVICES=2 python visualize_sampling.py -cn ring \
+    method=adaptive \
+    +adaptive_coeff_ckpt_name=exp_05-19-2_coeff_model.obj \
+    +adaptive_suff_ckpt_name=exp_05-19-2_suff_model.obj
+
+CUDA_VISIBLE_DEVICES=2 python visualize_sampling.py -cn spiral \
+    method=adaptive \
+    +adaptive_coeff_ckpt_name=exp_05-19-3_coeff_model.obj \
+    +adaptive_suff_ckpt_name=exp_05-19-3_suff_model.obj
+
+# use uniform spiral
+CUDA_VISIBLE_DEVICES=7 python runner.py -cn spiral method=adaptive exp_name=exp_05-21-1 adaptive_use_loss_weight=false
+# use loss weight but remove 0.1 +
+CUDA_VISIBLE_DEVICES=6 python runner.py -cn spiral method=adaptive exp_name=exp_05-21-2 
+# use uniform spiral; n_s_pts 1000 -> 5000
+CUDA_VISIBLE_DEVICES=5 python runner.py -cn spiral method=adaptive exp_name=exp_05-21-3 adaptive_use_loss_weight=false
+
+
+CUDA_VISIBLE_DEVICES=7 python runner.py -cn high_dim_ring exp_name=exp_05-22-1 \
+    val_grid_one_side_n_pts=50 \
+    adaptive_n_basis_fcns=200 \
+    coord_dim=50
+CUDA_VISIBLE_DEVICES=5 python runner.py -cn high_dim_ring exp_name=exp_05-22-2 \
+    val_grid_one_side_n_pts=50 \
+    adaptive_n_basis_fcns=200 \
+    coord_dim=50 \
+    coeff_model.hidden_dim=512 \
+    suff_model.hidden_dim=512
+CUDA_VISIBLE_DEVICES=3 python runner.py -cn high_dim_ring exp_name=exp_05-22-3 \
+    val_grid_one_side_n_pts=50 \
+    adaptive_n_basis_fcns=200 \
+    coord_dim=50 \
+    coeff_model.hidden_dim=512 \
+    coeff_model.sequence_len=16 \
+    suff_model.hidden_dim=512 \
+    suff_model.sequence_len=16
+
+CUDA_VISIBLE_DEVICES=6 python visualize_high_dim.py \
+    val_grid_one_side_n_pts=50 \
+    adaptive_n_basis_fcns=200 \
+    coord_dim=50 \
+    coeff_model.hidden_dim=512 \
+    coeff_model.sequence_len=16 \
+    suff_model.hidden_dim=512 \
+    suff_model.sequence_len=16 \
+    +adaptive_coeff_ckpt_name=exp_05-22-3_coeff_model.obj \
+    +adaptive_suff_ckpt_name=exp_05-22-3_suff_model.obj

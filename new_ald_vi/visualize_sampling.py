@@ -33,6 +33,19 @@ def log_q_theta_given_y_ori_output(theta, y, coeff_model, suff_model, key):
     return (coeffs @ bvec.T).squeeze(0)  # (n_pts, )
 
 
+def draw_hist(ax, samples, num_bins, scale_f, color, range):
+    counts, bins = jnp.histogram(samples, bins=num_bins, range=range)
+    normalized_counts = (counts / counts.sum()) * scale_f
+    bin_centers = (bins[:-1] + bins[1:]) / 2
+    bin_widths = jnp.diff(bins)
+    ax.bar(bin_centers, 
+           normalized_counts, 
+           width=bin_widths, 
+           align="center", 
+           alpha=0.4,
+           color=color)
+
+
 @hydra.main(version_base=None, config_path="./configs", config_name=None)
 def main(cfg):
     font_size = 10
@@ -75,7 +88,7 @@ def main(cfg):
 
     num_obs = 3
     if task == "bands":
-        y = jnp.linspace(0.05, 1.95, num_obs).reshape(-1, 1)
+        y = jnp.linspace(0.05, 1.5, num_obs).reshape(-1, 1)
     elif task == "ring":
         y = jnp.linspace(0.5, 0.95, num_obs).reshape(-1, 1)
     elif task == "spiral":
@@ -83,7 +96,7 @@ def main(cfg):
     else:
         raise NotImplementedError()
     
-    n_samples = 1000
+    n_samples = 10_000
     n_steps = 1000
     step_size = 0.001
     key = jr.key(cfg.seed)
@@ -104,7 +117,9 @@ def main(cfg):
                                 cur_key)  # (num_obs, n_samples, 2)
         noise = jr.normal(cur_key, ld_s_pts.shape)
         ld_s_pts = ld_s_pts + step_size * grads + jnp.sqrt(2 * step_size) * noise
-        ld_s_pts = jnp.clip(ld_s_pts, min=-1.0, max=1.0)
+        ld_s_pts = jnp.clip(ld_s_pts, 
+                            min=cfg.val_grid_start_point, 
+                            max=cfg.val_grid_end_point)
 
     val_dummy_grid = jnp.linspace(cfg.val_grid_start_point, 
                                   cfg.val_grid_end_point,
@@ -154,11 +169,94 @@ def main(cfg):
                                                     y=y, 
                                                     key=None)
     
+    X, Y = jnp.meshgrid(val_dummy_grid, val_dummy_grid, indexing="ij")  # (n_pts, n_pts)
+    select_obs_index = 1
+    adaptive_pred_d = adaptive_out_dict["pred_densities"][select_obs_index]
+    sub_ld_s_pts = ld_s_pts[select_obs_index]
+    sub_grid_s_pts = grid_s_pts[select_obs_index]
+    sub_y = y[select_obs_index]
+    adaptive_pred_d = adaptive_pred_d / adaptive_pred_d.sum()
+    true_lps = data_simulator.log_post(sub_y, eval_pts)  # (n_pts * n_pts)
+    true_lps = einops.rearrange(true_lps, 
+                                "(n_pts1 n_pts2) -> n_pts1 n_pts2", 
+                                n_pts1=val_dummy_grid.shape[0])
+    true_d = jnp.exp(true_lps)
+    true_d = true_d / true_d.sum()
+
+
+    fig, axes = plt.subplots(nrows=2, 
+                             ncols=2, 
+                             figsize=(2.7, 2.5),
+                             constrained_layout=True)
+    axes[0, 0].pcolormesh(X, Y, true_d)
+    axes[0, 1].pcolormesh(X, Y, gaussian_filter(adaptive_pred_d, sigma=0.01))
+    axes[1, 0].scatter(sub_ld_s_pts[:, 0], sub_ld_s_pts[:, 1], 
+                        s=5, 
+                        alpha=0.01, 
+                        color="deepskyblue")
+    axes[1, 1].scatter(sub_grid_s_pts[:, 0], sub_grid_s_pts[:, 1], 
+                        s=5, 
+                        alpha=0.01, 
+                        color="orange")
+    axes[1, 0].set_xlim(left=cfg.val_grid_start_point, right=cfg.val_grid_end_point)
+    axes[1, 0].set_ylim(bottom=cfg.val_grid_start_point, top=cfg.val_grid_end_point)
+    axes[1, 1].set_xlim(left=cfg.val_grid_start_point, right=cfg.val_grid_end_point)
+    axes[1, 1].set_ylim(bottom=cfg.val_grid_start_point, top=cfg.val_grid_end_point)
+    for ax in axes.flatten():
+        ax.set_xticks([])
+        ax.set_yticks([])
+    axes[0, 0].set_title("Truth")
+    axes[0, 1].set_title("Estimated")
+    axes[1, 0].set_title("Samples (LD)")
+    axes[1, 1].set_title("Samples (Inv)")
+    fig.savefig(output_dir / f"{task}_sampling_2x2.png")
+    plt.close(fig)
+
+
+    fig, axes = plt.subplots(nrows=2, 
+                             ncols=2, 
+                             figsize=(2.7, 2.5),
+                             constrained_layout=True)
+    data_range = (cfg.val_grid_start_point, cfg.val_grid_end_point)
+    # axes[0, 0].plot(val_dummy_grid, jnp.sum(adaptive_pred_d, axis=-1), color="blue")
+    axes[0, 0].plot(val_dummy_grid, jnp.sum(true_d, axis=-1), color="green")
+    draw_hist(axes[0, 0], sub_ld_s_pts[:, 0], num_bins=25, scale_f=1 / 4, 
+              color="deepskyblue", range=data_range)
+    # axes[0, 1].plot(val_dummy_grid, jnp.sum(adaptive_pred_d, axis=-2), color="blue")
+    axes[0, 1].plot(val_dummy_grid, jnp.sum(true_d, axis=-2), color="green")
+    draw_hist(axes[0, 1], sub_ld_s_pts[:, 1], num_bins=25, scale_f=1 / 4, 
+              color="deepskyblue", range=data_range)
+    # axes[1, 0].plot(val_dummy_grid, jnp.sum(adaptive_pred_d, axis=-1), color="blue")
+    axes[1, 0].plot(val_dummy_grid, jnp.sum(true_d, axis=-1), color="green")
+    draw_hist(axes[1, 0], sub_grid_s_pts[:, 0], num_bins=25, scale_f=1 / 4, 
+              color="orange", range=data_range)
+    # axes[1, 1].plot(val_dummy_grid, jnp.sum(adaptive_pred_d, axis=-2), color="blue")
+    axes[1, 1].plot(val_dummy_grid, jnp.sum(true_d, axis=-2), color="green")
+    draw_hist(axes[1, 1], sub_grid_s_pts[:, 1], num_bins=25, scale_f=1 / 4, 
+              color="orange", range=data_range)
+    for ax in axes.flatten():
+        ax.set_xticks([])
+        if task == "bands":
+            ax.set_yticks([0.005, 0.01, 0.015], labels=["5.0e-3", "1.0e-2", "1.5e-2"])
+            ax.set_ylim(bottom=0.004)
+        elif task == "ring":
+            ax.set_yticks([0.0, 0.01, 0.02], labels=["0.0", "1.0e-2", "2.0e-2"])
+        elif task == "spiral":
+            ax.set_yticks([0.0, 0.04, 0.08], labels=["0.0", "4.0e-2", "8.0e-2"])
+        ax.tick_params(axis="both", which="major", labelsize=font_size * 0.5)
+        ax.tick_params(axis="both", which="minor", labelsize=font_size * 0.4)
+    axes[0, 0].set_title("LD; dim 1", fontsize=font_size * 0.8)
+    axes[0, 1].set_title("LD; dim 2", fontsize=font_size * 0.8)
+    axes[1, 0].set_title("Inv; dim 1", fontsize=font_size * 0.8)
+    axes[1, 1].set_title("Inv; dim 2", fontsize=font_size * 0.8)
+    fig.savefig(output_dir / f"{task}_sampling_density_2x2.png")
+    plt.close(fig)
+
+
     fig, axes = plt.subplots(nrows=num_obs, 
                              ncols=4, 
                              figsize=(4.5, 3.0),
-                             constrained_layout=True)
-    X, Y = jnp.meshgrid(val_dummy_grid, val_dummy_grid, indexing="ij")  # (n_pts, n_pts)
+                             constrained_layout=True)    
     for i, (adaptive_pred_d, sub_ld_s_pts, sub_grid_s_pts, sub_y, row_axes) in enumerate(zip(
                                                                               adaptive_out_dict["pred_densities"], 
                                                                               ld_s_pts, 
@@ -167,35 +265,30 @@ def main(cfg):
                                                                               axes, strict=True)):
         
         adaptive_pred_d = adaptive_pred_d / adaptive_pred_d.sum()
-
         true_lps = data_simulator.log_post(sub_y, eval_pts)  # (n_pts * n_pts)
         true_lps = einops.rearrange(true_lps, 
                                     "(n_pts1 n_pts2) -> n_pts1 n_pts2", 
                                     n_pts1=val_dummy_grid.shape[0])
         true_d = jnp.exp(true_lps)
         true_d = true_d / true_d.sum()
-
         row_axes[0].pcolormesh(X, Y, true_d)
         row_axes[1].pcolormesh(X, Y, gaussian_filter(adaptive_pred_d, sigma=0.01))
         row_axes[2].scatter(sub_ld_s_pts[:, 0], sub_ld_s_pts[:, 1], 
                             s=5, 
-                            alpha=0.3, 
+                            alpha=0.01, 
                             color="orange")
         row_axes[3].scatter(sub_grid_s_pts[:, 0], sub_grid_s_pts[:, 1], 
                             s=5, 
-                            alpha=0.3, 
+                            alpha=0.01, 
                             color="green")
-
         for ax in row_axes:
             ax.set_xticks([])
             ax.set_yticks([])
         row_axes[0].set_ylabel(f"Obs: {sub_y.flatten().item():.2f}")
-    
     axes[0, 0].set_title("Truth")
     axes[0, 1].set_title("ACN-VI (ours)")
     axes[0, 2].set_title("Samples (LD)")
     axes[0, 3].set_title("Samples (Inv)")
-
     fig.savefig(output_dir / f"{task}_sampling.png")
     plt.close(fig)
 

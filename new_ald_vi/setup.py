@@ -28,6 +28,7 @@ from new_ald_vi.simulate_data import (DataSimulator,
                                       BandsSimulator, 
                                       RingSimulator, 
                                       SpiralSimulator, 
+                                      UniformSpiralSimulator,
                                       StarImageSimulator,
                                       HighDimRingSimulator)
 
@@ -290,7 +291,7 @@ class Adaptive2DTrainer(TwoDTrainer):
             r = jnp.sqrt((theta ** 2).sum(axis=-1))
             angle = jnp.atan2(theta[:, 1], theta[:, 0])
             angle = angle + 2 * jnp.pi * (angle < 0).astype(angle.dtype)
-            dist_loss_weight = 0.1 + 0.8 * jnp.pi * angle * r
+            dist_loss_weight = 0.8 * jnp.pi * angle * r
             # dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
         else:
             dist_loss_weight = jnp.ones_like(theta[..., 0])
@@ -312,7 +313,7 @@ class Adaptive2DTrainer(TwoDTrainer):
             r = jnp.sqrt((theta ** 2).sum(axis=-1))
             angle = jnp.atan2(theta[:, 1], theta[:, 0])
             angle = angle + 2 * jnp.pi * (angle < 0).astype(angle.dtype)
-            dist_loss_weight = 0.1 + 0.8 * jnp.pi * angle * r
+            dist_loss_weight = 0.8 * jnp.pi * angle * r
             # dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
         else:
             dist_loss_weight = jnp.ones_like(theta[..., 0])
@@ -484,7 +485,7 @@ class AdaptiveHighDTrainer(Adaptive2DTrainer):
     
     # jitting this function will cause muliple compilations; it's a tradeoff
     @eqx.filter_jit
-    def get_val_eval_pts(self, fixed_dim1: int, fixed_dim2: int, repeats_per_pt: int):
+    def get_val_eval_pts(self, fixed_dim1: int, fixed_dim2: int, repeats_per_pt: int, key: jax.Array):
         val_dummy_grid = jnp.linspace(self.val_grid_start_point, 
                                       self.val_grid_end_point,
                                       self.val_grid_one_side_n_pts)
@@ -494,7 +495,7 @@ class AdaptiveHighDTrainer(Adaptive2DTrainer):
         eval_pts = einops.repeat(eval_pts, 
                                 "n_pts1 n_pts2 two -> r (n_pts1 n_pts2) two",
                                 r=repeats_per_pt)
-        full_eval_pts = jr.uniform(self.key,
+        full_eval_pts = jr.uniform(key,
                                     (repeats_per_pt, eval_pts.shape[1], self.coord_dim),
                                     minval=self.val_grid_start_point,
                                     maxval=self.val_grid_end_point)
@@ -645,11 +646,14 @@ class AdaptiveHighDTrainer(Adaptive2DTrainer):
             "reverse_kl_div_d2": [],
         }
         print("val:", end="")
-        for fixed_dim1, fixed_dim2 in tqdm.tqdm(list(
-            itertools.combinations(range(self.coord_dim), 2)
-            )):
-            val_eval_pts = self.get_val_eval_pts(fixed_dim1, fixed_dim2, 
-                                                 repeats_per_pt=1000)  # (1000, n_pts * n_pts, coord_dim)
+        dim_comb = list(itertools.combinations(range(self.coord_dim), 2))
+        if len(dim_comb) > 10:
+            dim_comb = random.Random(7272).sample(dim_comb, 10)
+        for fixed_dim1, fixed_dim2 in tqdm.tqdm(dim_comb):
+            val_eval_pts = self.get_val_eval_pts(fixed_dim1, 
+                                                 fixed_dim2, 
+                                                 repeats_per_pt=1000,
+                                                 key=self.key)  # (1000, n_pts * n_pts, coord_dim)
             pred_densities = self.get_val_pred_densities(y, val_eval_pts)
             true_densities = self.get_val_true_densities(theta, y, data_simulator.log_post, val_eval_pts)
             cur_kl_div_dict = self.val_draw_postd_calc_kl(pred_densities, 
@@ -1054,6 +1058,7 @@ def setup(cfg):
         trainer, ckpt_manager = select_2d_trainer(method, cfg)
     elif task == "spiral":
         data_simulator = SpiralSimulator(sigma=0.01)
+        # data_simulator = UniformSpiralSimulator(sigma=0.01)
         trainer, ckpt_manager = select_2d_trainer(method, cfg)
     elif task == "object_detection":
         data_simulator = StarImageSimulator(img_slen=16, 

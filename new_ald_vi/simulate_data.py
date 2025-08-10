@@ -5,6 +5,7 @@ import distrax
 import einops
 import math
 from dataclasses import dataclass, field
+import equinox as eqx
 
 from new_ald_vi.image_simulator import ImageAttributes
 
@@ -125,6 +126,48 @@ class SpiralSimulator(DataSimulatorDataClass):
         b_hats = r_vals / theta_vals
         return (b_hats > 0.1 - self.epsilon) & (b_hats < 0.5 + self.epsilon)
 
+
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True)
+class UniformSpiralSimulator(SpiralSimulator):
+    @classmethod
+    @eqx.filter_jit
+    def spiral_len(cls, b, angle):
+        return 0.5 * b * (angle * jnp.sqrt(1 + angle ** 2) + jnp.arcsinh(angle))
+    
+    # @classmethod
+    # @eqx.filter_jit
+    # def find_angle(cls, b, s, u):
+    #         u = jnp.clip(u, min=1e-3, max=1 - 1e-3)
+    #         return jax.scipy.optimize.minimize(lambda x: jnp.square(cls.spiral_len(b, angle=x) - s)[0],
+    #                                            x0=jnp.array([u * 2 * jnp.pi]),
+    #                                            method="BFGS")
+
+    def generate_data_favi(self, batch_size, *, seed):
+        seeds = jr.split(seed, 3)
+        u = distrax.Uniform(0.0, 1.0).sample(seed=seeds[0], sample_shape=(batch_size,))
+        b = distrax.Uniform(0.1, 0.5).sample(seed=seeds[1], sample_shape=(batch_size,))
+        y = distrax.Normal(b, self.sigma).sample(seed=seeds[2]).reshape(-1, 1)
+        
+        L = self.spiral_len(b, jnp.ones_like(b) * 2 * jnp.pi)
+        s = u * L  # (batch_size, )
+        n_s_pts = 1000  # setting to 5000 will give the same result
+        s_pts = self.spiral_len(b, jnp.linspace(0.0, 2 * jnp.pi, n_s_pts).reshape(-1, 1))  # (n_s_pts, batch_size)
+        angle = (jnp.argmin(jnp.abs(s_pts - s), axis=0) + 0.5) / n_s_pts * 2 * jnp.pi   # (batch_size, )
+        
+        # optimizer fails somtimes (don't use it)
+        # angle = jax.vmap(self.find_angle, in_axes=(0, 0, 0))(b, s, u)
+        
+        r = b * angle  # (batch_size, )
+        theta = jnp.stack([r * jnp.cos(angle), 
+                           r * jnp.sin(angle)], axis=-1)  # (batch_size, 2)
+        return {
+            "angle": angle,
+            "b": b,
+            "r": r,
+            "theta": theta,
+        }, y
+    
 
 class StarImageSimulator(DataSimulator):
     def __init__(self, 

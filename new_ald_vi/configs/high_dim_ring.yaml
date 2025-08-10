@@ -67,7 +67,7 @@ coeff_model:
   _target_: new_ald_vi.network.MyTransformer
   in_dim: 1
   sequence_len: 8
-  hidden_dim: 128
+  hidden_dim: 256
   num_heads: 4
   num_layers: 8
   num_classes: ${adaptive_n_basis_fcns}
@@ -80,7 +80,7 @@ suff_model:
   _target_: new_ald_vi.network.MyTransformer
   in_dim: ${coord_dim}
   sequence_len: 8
-  hidden_dim: 128
+  hidden_dim: 256
   num_heads: 4
   num_layers: 8
   num_classes: ${adaptive_n_basis_fcns}

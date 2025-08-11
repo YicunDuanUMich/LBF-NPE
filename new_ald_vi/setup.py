@@ -15,6 +15,8 @@ import jax.random as jr
 import optax
 import matplotlib.pyplot as plt
 from dataclasses import dataclass, field, fields
+from einops import rearrange
+from optax.assignment import hungarian_algorithm
 
 from numpyro import distributions as dist
 from torch.utils.tensorboard import SummaryWriter
@@ -1030,6 +1032,143 @@ class NF2DTrainer(TwoDTrainer):
         return self.val_draw_postd_calc_kl(pred_densities, true_densities, theta, log_writer)
 
 
+@jax.tree_util.register_dataclass
+@dataclass(kw_only=True)
+class AdaptiveRanking2DTrainer(Adaptive2DTrainer):
+    train_grid_start_point: float = field(metadata=dict(static=True))
+    train_grid_end_point: float = field(metadata=dict(static=True))
+    train_grid_n_pts: int = field(metadata=dict(static=True))
+    val_grid_start_point: float = field(metadata=dict(static=True))
+    val_grid_end_point: float = field(metadata=dict(static=True))
+    val_grid_n_pts: int = field(metadata=dict(static=True))
+    n_ranking: int = field(metadata=dict(static=True))
+    n_basis_fcns: int = field(metadata=dict(static=True))
+    output_scale: float = field(metadata=dict(static=True))
+
+    @classmethod
+    def create(cls, cfg):
+        new_obj = super().create(cfg)
+        assert not new_obj.use_loss_weight
+        new_obj.train_grid_start_point = cfg.adaptive_train_grid_start_point
+        new_obj.train_grid_end_point = cfg.adaptive_train_grid_end_point
+        new_obj.train_grid_n_pts = cfg.adaptive_train_grid_n_pts
+        new_obj.val_grid_start_point = cfg.val_grid_start_point
+        new_obj.val_grid_end_point = cfg.val_grid_end_point
+        new_obj.val_grid_n_pts = cfg.val_grid_n_pts
+        
+        new_obj.n_ranking = cfg.adaptive_n_ranking
+        new_obj.n_basis_fcns = cfg.adaptive_n_basis_fcns
+        new_obj.output_scale = cfg.adaptive_output_scale
+
+        return new_obj
+    
+    @property
+    @eqx.filter_jit
+    def train_eval_pts(self):
+        raise NotImplementedError()
+    
+    @eqx.filter_jit
+    def generate_n_ranking_tensors(self, true_theta: jax.Array):
+        keys = jr.split(self.key)
+        loc_pts = jr.uniform(keys[0], (self.batch_size, self.n_ranking - 1, 2),
+                              minval=self.train_grid_start_point,
+                              maxval=self.train_grid_end_point)
+        loc_pts = jnp.concat([loc_pts, jnp.expand_dims(true_theta, axis=1)],
+                             axis=1)
+        sphere_pts = jr.normal(keys[1], (self.batch_size, self.n_ranking, self.n_basis_fcns), 
+                               dtype=jnp.float64)
+        sphere_pts = sphere_pts / jnp.clip(jnp.linalg.norm(sphere_pts, axis=-1, keepdims=True), 
+                                           min=1e-8) * self.output_scale
+        sphere_pts = sphere_pts.astype(jnp.float32)
+        return sphere_pts, loc_pts
+        
+    @eqx.filter_jit
+    def loss_comp(self, model, theta, y):
+        sphere_pts, loc_pts = self.generate_n_ranking_tensors(theta)  # (b, n_ranking, b_fn), (b, n_ranking, 2)
+        ranking_logP = jax.vmap(self.suff_model.__call__, in_axes=(0, 0, None))(sphere_pts, loc_pts, self.key)  # (b, n_ranking, n_ranking)
+        max_ranking_logp_index = jnp.argmax(ranking_logP[:, :, -1], axis=1, keepdims=True)  # (b, 1)
+        max_ranking_logp_index = jnp.expand_dims(max_ranking_logp_index, axis=-1)  # (b, 1, 1)
+        max_ranking_sphere_pts = jnp.take_along_axis(sphere_pts, indices=max_ranking_logp_index, axis=1).squeeze(1)  # (b, b_fn)
+        coeffs = jax.vmap(model.__call__, in_axes=(0, None))(y, self.key)  # (b, b_fn)
+        logp = jnp.sum(max_ranking_sphere_pts * coeffs, axis=1)  # (b, )
+        return -1 * logp.mean()
+    
+    @eqx.filter_jit
+    def suff_loss_comp(self, suff_model, theta, y):
+        sphere_pts, loc_pts = self.generate_n_ranking_tensors(theta)  # (b, n_ranking, b_fn), (b, n_ranking, 2)
+        ranking_logP = jax.vmap(suff_model.__call__, in_axes=(0, 0, None))(sphere_pts, loc_pts, self.key)  # (b, n_ranking, n_ranking)
+        coeffs = jax.vmap(self.model.__call__, in_axes=(0, None))(y, self.key)  # (b, b_fn)
+        logp = jnp.sum(sphere_pts * jnp.expand_dims(coeffs, axis=1), axis=2)
+        max_logp_index = jnp.argmax(logp, axis=1, keepdims=True)  # (b, 1)
+        ranking_logp = jnp.take_along_axis(ranking_logP[:, :, -1], indices=max_logp_index, axis=1)  # (b, 1)
+        return -1 * ranking_logp.mean()
+    
+    @classmethod
+    @eqx.filter_jit
+    def _to_perm(cls, rows, cols):
+        B, K = rows.shape
+        P = jnp.zeros((B, K, K), dtype=jnp.int32)
+        b = jnp.repeat(jnp.arange(B)[:, None], K, axis=1)
+        return P.at[b, rows, cols].set(1)
+    
+    @classmethod
+    @eqx.filter_jit
+    def run_infer(cls, 
+                  coeff_model, 
+                  suff_model, 
+                  eval_pts, 
+                  y, 
+                  key, 
+                  *, 
+                  n_ranking: int, 
+                  n_basis_fcns: int,
+                  output_scale: float,
+                  ranking_p_acc: int):
+        n_pts = math.floor(math.sqrt(eval_pts.shape[0]))
+        keys = jr.split(key)
+        r_perm_indexes = jr.permutation(keys[0], eval_pts.shape[0])  # (n_eval_pts, )
+        inv_perm_indexes = jnp.argsort(r_perm_indexes)
+        assert eval_pts.shape[0] % n_ranking == 0
+        r_perm_eval_pts = eval_pts[r_perm_indexes, :].reshape(-1, n_ranking, 2)  # (bb, n_ranking, 2)
+        coeffs = jax.vmap(coeff_model.__call__, in_axes=(0, None))(y, keys[1])  # (b, b_fn)
+        def run_one_infer(i, p):
+            sub_keys = jr.split(jr.key(i))
+            sphere_pts = jr.normal(sub_keys[0], r_perm_eval_pts.shape[:-1] + (n_basis_fcns, ), dtype=jnp.float64)
+            sphere_pts = sphere_pts / jnp.clip(jnp.linalg.norm(sphere_pts, axis=-1, keepdims=True), 
+                                            min=1e-8) * output_scale  # (bb, n_ranking, b_fn)
+            sphere_pts = sphere_pts.astype(jnp.float32)
+            ranking_C = jax.vmap(suff_model.get_C, in_axes=(0, 0))(sphere_pts, r_perm_eval_pts)  # (bb, n_ranking, n_ranking)
+            h_sphere, h_loc = jax.vmap(hungarian_algorithm, out_axes=(0, 0))(ranking_C)  # (bb, n_ranking)
+            hungarian_assign = cls._to_perm(h_loc, h_sphere)  # (bb, n_ranking, n_ranking)
+            assigned_sphere_pts = jnp.matmul(hungarian_assign, sphere_pts)  # (bb, n_ranking, b_fn)
+            assigned_sphere_pts = assigned_sphere_pts.reshape(-1, n_basis_fcns)  # (n_eval_pts, b_fn)
+            assigned_sphere_pts = assigned_sphere_pts[inv_perm_indexes, :]  # (n_eval_pts, b_fn)
+            logp = coeffs @ assigned_sphere_pts.T  # (b, n_eval_pts)
+            return p + jnp.exp(logp)
+        p = jax.lax.fori_loop(0, ranking_p_acc, run_one_infer, jnp.zeros((y.shape[0], eval_pts.shape[0])))  # (b, n_eval_pts)
+        p = p / jnp.sum(p, axis=1, keepdims=True)
+        return rearrange(p, "b (dim1 dim2) -> b dim1 dim2", dim1=n_pts, dim2=n_pts)
+
+    def val_step(self, 
+                 seed: jax.Array,
+                 data_simulator: DataSimulator,
+                 log_writer: SummaryWriter):
+        latent_variables, y = data_simulator.generate_data_favi(self.val_batch_size, seed=seed)
+        theta = latent_variables["theta"]
+
+        pred_densities = self.run_infer(self.model, 
+                                        self.suff_model, 
+                                        eval_pts=self.val_eval_pts, 
+                                        y=y, 
+                                        key=seed,
+                                        n_ranking=self.n_ranking,
+                                        n_basis_fcns=self.n_basis_fcns,
+                                        output_scale=self.output_scale,
+                                        ranking_p_acc=100)
+        true_densities = self.get_val_true_densities(theta, y, data_simulator.log_post)
+        return self.val_draw_postd_calc_kl(pred_densities, true_densities, theta, log_writer)
+
+
 def select_2d_trainer(method, cfg):
     if method == "adaptive":
         trainer, ckpt_manager = Adaptive2DTrainer.create(cfg), AdaptiveCKPTManager
@@ -1037,6 +1176,8 @@ def select_2d_trainer(method, cfg):
         trainer, ckpt_manager = MDN2DTrainer.create(cfg), MDNCKPTManager
     elif method == "nf":
         trainer, ckpt_manager = NF2DTrainer.create(cfg), NFCKPTManager
+    elif method == "adaptive_ranking":
+        trainer, ckpt_manager = AdaptiveRanking2DTrainer.create(cfg), AdaptiveCKPTManager
     else:
         raise NotImplementedError()
     return trainer, ckpt_manager

@@ -224,3 +224,10 @@ CUDA_VISIBLE_DEVICES=6 python visualize_high_dim.py \
     suff_model.sequence_len=16 \
     +adaptive_coeff_ckpt_name=exp_05-22-3_coeff_model.obj \
     +adaptive_suff_ckpt_name=exp_05-22-3_suff_model.obj
+
+
+CUDA_VISIBLE_DEVICES=7 python runner.py -cn ring_ranking exp_name=exp_08-10-1
+CUDA_VISIBLE_DEVICES=7 python runner.py -cn ring_ranking exp_name=exp_08-11-1 adaptive_output_scale=5.0
+CUDA_VISIBLE_DEVICES=6 python runner.py -cn ring_ranking exp_name=exp_08-11-2 adaptive_output_scale=2.0
+CUDA_VISIBLE_DEVICES=5 python runner.py -cn ring_ranking exp_name=exp_08-11-3 adaptive_output_scale=1.0
+CUDA_VISIBLE_DEVICES=4 python runner.py -cn ring_ranking exp_name=exp_08-11-4 adaptive_output_scale=3.0 adaptive_n_basis_fcns=3

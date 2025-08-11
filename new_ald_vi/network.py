@@ -374,3 +374,89 @@ class MyImageTransformer(eqx.Module):
         else:
             return x * self.output_scale
 
+
+class SinkhornNetwork(eqx.Module):
+    enc_sphere: eqx.nn.Sequential
+    enc_loc: eqx.nn.Sequential
+    sinkhorn_epsilon: float
+    sinkhorn_n_iter: int
+
+    def __init__(self,
+                 *,
+                 sphere_dim: int,
+                 loc_dim: int,
+                 hidden_dim: int,
+                 sinkhorn_epsilon: float,
+                 sinkhorn_n_iter: int,
+                 key: int):
+        key = jr.key(key)
+        keys = jr.split(key, 8)
+        self.enc_sphere = eqx.nn.Sequential([
+            eqx.nn.Linear(sphere_dim, hidden_dim, key=keys[0]),
+            lambda x, key: jax.nn.gelu(x),
+            eqx.nn.Linear(hidden_dim, hidden_dim, key=keys[1]),
+            lambda x, key: jax.nn.gelu(x),
+            eqx.nn.Linear(hidden_dim, hidden_dim, key=keys[2]),
+            lambda x, key: jax.nn.gelu(x),
+            eqx.nn.Linear(hidden_dim, hidden_dim, key=keys[3])
+        ])
+        self.enc_loc = eqx.nn.Sequential([
+            eqx.nn.Linear(loc_dim, hidden_dim, key=keys[4]),
+            lambda x, key: jax.nn.gelu(x),
+            eqx.nn.Linear(hidden_dim, hidden_dim, key=keys[5]),
+            lambda x, key: jax.nn.gelu(x),
+            eqx.nn.Linear(hidden_dim, hidden_dim, key=keys[6]),
+            lambda x, key: jax.nn.gelu(x),
+            eqx.nn.Linear(hidden_dim, hidden_dim, key=keys[7])
+        ])
+        self.sinkhorn_epsilon = sinkhorn_epsilon
+        self.sinkhorn_n_iter = sinkhorn_n_iter
+
+    @classmethod
+    @eqx.filter_jit
+    def pairwise_sqeuclidean(cls, A, B):
+        # A: (N, h), B: (N, h) -> C: (N, N) with C[i,j] = ||A_i - B_j||^2
+        a2 = jnp.sum(A * A, axis=1, keepdims=True)      # (N, 1)
+        b2 = jnp.sum(B * B, axis=1, keepdims=True).T    # (1, N)
+        return a2 + b2 - 2.0 * (A @ B.T)
+    
+    # @classmethod
+    # @eqx.filter_jit
+    # def sinkhorn(cls, C, epsilon, n_iter):
+    #     """Log-domain stable Sinkhorn. Returns P ~ doubly-stochastic."""
+    #     N = C.shape[0]
+    #     logK = -C / epsilon
+    #     f = jnp.zeros((N,), dtype=C.dtype)
+    #     g = jnp.zeros((N,), dtype=C.dtype)
+    #     log_unif = -jnp.log(jnp.asarray(N, dtype=C.dtype))
+    #     def run_one_sinkhorn_iter(_, fg):
+    #         f, g = fg
+    #         f = log_unif - jax.scipy.special.logsumexp(logK + g[None, :], axis=1)
+    #         g = log_unif - jax.scipy.special.logsumexp(logK + f[:, None], axis=0)
+    #         return (f, g)
+    #     f, g = jax.lax.fori_loop(0, n_iter, run_one_sinkhorn_iter, (f, g))
+    #     logP = logK + f[:, None] + g[None, :]
+    #     return logP
+    
+    @classmethod
+    @eqx.filter_jit
+    def sinkhorn(cls, C, epsilon, n_iter):
+        """Log-domain stable Sinkhorn. Returns P ~ doubly-stochastic."""
+        logC = -C / epsilon
+        def run_one_sinkhorn_iter(i, logC):
+            temp_logC = logC - jax.scipy.special.logsumexp(logC, axis=1, keepdims=True)
+            return temp_logC - jax.scipy.special.logsumexp(temp_logC, axis=0, keepdims=True)
+        logP = jax.lax.fori_loop(0, n_iter, run_one_sinkhorn_iter, logC)
+        return logP
+    
+    def get_C(self, sphere_pts, loc_pts):
+        A = jax.vmap(self.enc_sphere.__call__)(sphere_pts)  # (N, emb)
+        B = jax.vmap(self.enc_loc.__call__)(loc_pts)        # (N, emb)
+        # C = self.pairwise_sqeuclidean(A, B)   # (N, N)
+        C = A @ B.T / (B.shape[1] ** 0.5)
+        return C
+
+    def __call__(self, sphere_pts, loc_pts, key: jax.Array):
+        C = self.get_C(sphere_pts, loc_pts)
+        logP = self.sinkhorn(C, epsilon=self.sinkhorn_epsilon, n_iter=self.sinkhorn_n_iter)
+        return logP

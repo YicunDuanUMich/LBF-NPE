@@ -15,6 +15,8 @@ import matplotlib.pyplot as plt
 
 import hydra
 import tqdm
+import jax
+jax.config.update("jax_enable_x64", True)
 import jax.random as jr
 
 from new_ald_vi.setup import setup

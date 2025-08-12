@@ -1,19 +1,214 @@
-import functools
-
 import einops  # https://github.com/arogozhnikov/einops
 import equinox as eqx
 import jax
 import jax.numpy as jnp
 import jax.random as jr
-import numpy as np
-import optax  # https://github.com/deepmind/optax
-
-# We'll use PyTorch to load the dataset.
-import torch
 
 # import torchvision
 # import torchvision.transforms as transforms
 from jaxtyping import Array, Float, PRNGKeyArray
+
+
+class AttentionBlock(eqx.Module):
+    attention: eqx.nn.MultiheadAttention
+    linear1: eqx.nn.Linear
+    linear2: eqx.nn.Linear
+    layer_norm1: eqx.nn.LayerNorm
+    layer_norm2: eqx.nn.LayerNorm
+
+    def __init__(
+        self,
+        input_shape: int,
+        hidden_dim: int,
+        num_heads: int,
+        key: PRNGKeyArray,
+    ):
+        key1, key2, key3 = jr.split(key, 3)
+
+        self.linear1 = eqx.nn.Linear(input_shape, hidden_dim, key=key1)
+        self.layer_norm1 = eqx.nn.LayerNorm((hidden_dim, ))
+        
+        self.attention = eqx.nn.MultiheadAttention(num_heads, hidden_dim, key=key2)
+
+        self.linear2 = eqx.nn.Linear(hidden_dim, input_shape, key=key3)
+        self.layer_norm2 = eqx.nn.LayerNorm((input_shape, ))
+
+    def __call__(
+        self,
+        x: Float[Array, "num_patches embedding_dim"],
+    ) -> Float[Array, "num_patches embedding_dim"]:
+        input_x = jax.vmap(self.linear1)(x)
+        input_x = jax.vmap(self.layer_norm1)(input_x)
+        input_x = jax.nn.gelu(input_x)
+        
+        input_x = input_x + self.attention(input_x, input_x, input_x)
+
+        input_x = jax.vmap(self.linear2)(input_x)
+        input_x = jax.vmap(self.layer_norm2)(input_x)
+        input_x = jax.nn.gelu(input_x)
+
+        return input_x + x
+
+
+class MyTransformer(eqx.Module):
+    attention_blocks: list[AttentionBlock]
+    linear1: eqx.nn.Sequential
+    linear2: eqx.nn.Sequential
+    sequence_len: int
+    num_layers: int
+    output_scale: float
+
+    def __init__(
+        self,
+        in_dim: int,
+        sequence_len: int,
+        embedding_dim: int,
+        hidden_dim: int,
+        num_heads: int,
+        num_layers: int,
+        num_classes: int,
+        key: int,
+        *,
+        output_scale: float,
+    ):
+        key = jax.random.PRNGKey(key)
+        key1, key2 = jr.split(key, 2)
+        self.linear1 = eqx.nn.Sequential([
+            eqx.nn.Linear(in_dim, embedding_dim, key=key1),
+            eqx.nn.LayerNorm((embedding_dim, )),
+            lambda x, key: jax.nn.gelu(x),
+            eqx.nn.Linear(embedding_dim, embedding_dim, key=key1),
+            eqx.nn.LayerNorm((embedding_dim, )),
+            lambda x, key: jax.nn.gelu(x),
+        ])
+        self.num_layers = num_layers
+        self.sequence_len = sequence_len
+        self.attention_blocks = [
+            AttentionBlock(embedding_dim // self.sequence_len, 
+                           hidden_dim // self.sequence_len, 
+                           num_heads,  
+                           key2)
+            for _ in range(self.num_layers)
+        ]
+        self.linear2 = eqx.nn.Sequential([
+            eqx.nn.Linear(embedding_dim, embedding_dim, key=key1),
+            eqx.nn.LayerNorm((embedding_dim, )),
+            lambda x, key: jax.nn.gelu(x),
+            eqx.nn.Linear(embedding_dim, 
+                          num_classes - 1, 
+                          key=key1),
+        ])
+        
+        self.output_scale = output_scale
+
+    def stereographic_projection(self, x):
+        norm_sq = (x ** 2).sum(axis=-1, keepdims=True)
+        x = 2 * x / (1 + norm_sq)
+        last_one = (1 - norm_sq) / (1 + norm_sq)
+        return jnp.concat([x, last_one], axis=-1)
+
+    def __call__(
+        self,
+        x: Float[Array, "channels height width"],
+        key: PRNGKeyArray,
+    ) -> Float[Array, "num_classes"]:
+        x = self.linear1(x)  # (in_dim, ) -> (embedding_dim, )
+        x = x.reshape(self.sequence_len, -1)
+
+        for block in self.attention_blocks:
+            x = block(x)
+
+        x = x.reshape(-1)
+        x = self.linear2(x)
+        return self.stereographic_projection(x) * self.output_scale
+    
+
+class CNN(eqx.Module):
+    layers: list
+
+    def __init__(self, key):
+        key1, key2, key3, key4 = jax.random.split(key, 4)
+        # Standard CNN setup: convolutional layer, followed by flattening,
+        # with a small MLP on top.
+        self.layers = [
+            eqx.nn.Conv2d(1, 3, kernel_size=4, key=key1),
+            eqx.nn.MaxPool2d(kernel_size=2),
+            jax.nn.relu,
+            jnp.ravel,
+            eqx.nn.Linear(432, 256, key=key2),
+            # jax.nn.sigmoid,
+            # eqx.nn.Linear(512, 64, key=key3),
+            # jax.nn.relu,
+            # eqx.nn.Linear(64, 10, key=key4),
+            # jax.nn.log_softmax,
+        ]
+
+    def __call__(self, x: Float[Array, "1 28 28"]) -> Float[Array, "10"]:
+        for layer in self.layers:
+            x = layer(x)
+        return x
+
+
+class MyImageTransformer(eqx.Module):
+    attention_blocks: list[AttentionBlock]
+    mlp1: eqx.nn.Sequential
+    mlp2: eqx.nn.Sequential
+    num_layers: int
+    output_scale: float
+
+    def __init__(
+        self,
+        in_dim: int,
+        embedding_dim: int,
+        hidden_dim: int,
+        num_heads: int,
+        num_layers: int,
+        num_classes: int,
+        key: int,
+        *,
+        output_scale: float,
+    ):
+        key = jax.random.PRNGKey(key)
+        key1, key2, key3, key4, key5 = jr.split(key, 5)
+        self.mlp1 = CNN(key1)
+
+        self.num_layers = num_layers
+        self.output_scale = output_scale
+
+        self.attention_blocks = [
+            AttentionBlock(embedding_dim, hidden_dim, num_heads, key4)
+            for _ in range(self.num_layers)
+        ]
+
+        self.mlp2 = eqx.nn.Sequential(
+            [
+                # eqx.nn.LayerNorm(embedding_dim),
+                eqx.nn.Linear(embedding_dim, 
+                              num_classes - 1,
+                              key=key5),
+            ]
+        )
+
+    def stereographic_projection(self, x):
+        norm_sq = (x ** 2).sum(axis=-1, keepdims=True)
+        x = 2 * x / (1 + norm_sq)
+        last_one = (1 - norm_sq) / (1 + norm_sq)
+        return jnp.concat([x, last_one], axis=-1)
+
+    def __call__(
+        self,
+        x: Float[Array, "channels height width"],
+        key: PRNGKeyArray,
+    ) -> Float[Array, "num_classes"]:
+        x = self.mlp1(x)
+        x = x.reshape(1, -1)
+
+        for block in self.attention_blocks:
+            x = block(x)
+
+        x = x.reshape(-1)
+        x = self.mlp2(x)
+        return self.stereographic_projection(x) * self.output_scale
 
 
 class PatchEmbedding(eqx.Module):
@@ -47,199 +242,6 @@ class PatchEmbedding(eqx.Module):
         x = jax.vmap(self.linear)(x)
 
         return x
-
-
-class AttentionBlock(eqx.Module):
-    layer_norm1: eqx.nn.LayerNorm
-    layer_norm2: eqx.nn.LayerNorm
-    attention: eqx.nn.MultiheadAttention
-    linear1: eqx.nn.Linear
-    linear2: eqx.nn.Linear
-    dropout1: eqx.nn.Dropout
-    dropout2: eqx.nn.Dropout
-
-    def __init__(
-        self,
-        input_shape: int,
-        hidden_dim: int,
-        num_heads: int,
-        dropout_rate: float,
-        key: PRNGKeyArray,
-    ):
-        key1, key2, key3 = jr.split(key, 3)
-
-        self.layer_norm1 = eqx.nn.LayerNorm(input_shape)
-        self.layer_norm2 = eqx.nn.LayerNorm(input_shape)
-        self.attention = eqx.nn.MultiheadAttention(num_heads, input_shape, key=key1)
-
-        self.linear1 = eqx.nn.Linear(input_shape, hidden_dim, key=key2)
-        self.linear2 = eqx.nn.Linear(hidden_dim, input_shape, key=key3)
-        self.dropout1 = eqx.nn.Dropout(dropout_rate)
-        self.dropout2 = eqx.nn.Dropout(dropout_rate)
-
-    def __call__(
-        self,
-        x: Float[Array, "num_patches embedding_dim"],
-        enable_dropout: bool,
-        key: PRNGKeyArray,
-    ) -> Float[Array, "num_patches embedding_dim"]:
-        input_x = jax.vmap(self.layer_norm1)(x)
-        x = x + self.attention(input_x, input_x, input_x)
-
-        input_x = jax.vmap(self.layer_norm2)(x)
-        input_x = jax.vmap(self.linear1)(input_x)
-        input_x = jax.nn.gelu(input_x)
-
-        key1, key2 = jr.split(key, num=2)
-
-        input_x = self.dropout1(input_x, inference=not enable_dropout, key=key1)
-        input_x = jax.vmap(self.linear2)(input_x)
-        input_x = self.dropout2(input_x, inference=not enable_dropout, key=key2)
-
-        x = x + input_x
-
-        return x
-
-
-class CNN(eqx.Module):
-    layers: list
-
-    def __init__(self, key):
-        key1, key2, key3, key4 = jax.random.split(key, 4)
-        # Standard CNN setup: convolutional layer, followed by flattening,
-        # with a small MLP on top.
-        self.layers = [
-            eqx.nn.Conv2d(1, 3, kernel_size=4, key=key1),
-            eqx.nn.MaxPool2d(kernel_size=2),
-            jax.nn.relu,
-            jnp.ravel,
-            eqx.nn.Linear(432, 256, key=key2),
-            # jax.nn.sigmoid,
-            # eqx.nn.Linear(512, 64, key=key3),
-            # jax.nn.relu,
-            # eqx.nn.Linear(64, 10, key=key4),
-            # jax.nn.log_softmax,
-        ]
-
-    def __call__(self, x: Float[Array, "1 28 28"]) -> Float[Array, "10"]:
-        for layer in self.layers:
-            x = layer(x)
-        return x
-
-
-class MyTransformer(eqx.Module):
-    attention_blocks: list[AttentionBlock]
-    mlp1: eqx.nn.Sequential
-    mlp2: eqx.nn.Sequential
-    num_layers: int
-
-    def __init__(
-        self,
-        in_dim: int,
-        embedding_dim: int,
-        hidden_dim: int,
-        num_heads: int,
-        num_layers: int,
-        dropout_rate: float,
-        num_classes: int,
-        key: int,
-    ):
-        key = jax.random.PRNGKey(key)
-        key1, key2, key3, key4, key5 = jr.split(key, 5)
-        self.mlp1 = eqx.nn.Sequential(
-            [
-                eqx.nn.Linear(in_dim, embedding_dim, key=key5),
-            ]
-        )
-
-        self.num_layers = num_layers
-
-        self.attention_blocks = [
-            AttentionBlock(embedding_dim, hidden_dim, num_heads, dropout_rate, key4)
-            for _ in range(self.num_layers)
-        ]
-
-        self.mlp2 = eqx.nn.Sequential(
-            [
-                # eqx.nn.LayerNorm(embedding_dim),
-                eqx.nn.Linear(embedding_dim, num_classes, key=key5),
-            ]
-        )
-
-    def __call__(
-        self,
-        x: Float[Array, "channels height width"],
-        key: PRNGKeyArray,
-    ) -> Float[Array, "num_classes"]:
-        x = self.mlp1(x)
-        attention_keys = jr.split(key, num=self.num_layers)
-        enable_dropout = False
-        x = x.reshape(1, -1)
-        for block, attention_key in zip(self.attention_blocks, attention_keys):
-            x = block(x, enable_dropout, key=attention_key)
-            # print(x.shape)
-
-        x = x.reshape(-1)
-        x = self.mlp2(x)
-
-        return x
-
-
-class MyImageTransformer(eqx.Module):
-    attention_blocks: list[AttentionBlock]
-    mlp1: eqx.nn.Sequential
-    mlp2: eqx.nn.Sequential
-    num_layers: int
-    scale: float
-
-    def __init__(
-        self,
-        in_dim: int,
-        embedding_dim: int,
-        hidden_dim: int,
-        num_heads: int,
-        num_layers: int,
-        dropout_rate: float,
-        num_classes: int,
-        key: int,
-        scale: float = 1.0,
-    ):
-        key = jax.random.PRNGKey(key)
-        key1, key2, key3, key4, key5 = jr.split(key, 5)
-        self.mlp1 = CNN(key1)
-
-        self.num_layers = num_layers
-        self.scale = scale
-
-        self.attention_blocks = [
-            AttentionBlock(embedding_dim, hidden_dim, num_heads, dropout_rate, key4)
-            for _ in range(self.num_layers)
-        ]
-
-        self.mlp2 = eqx.nn.Sequential(
-            [
-                # eqx.nn.LayerNorm(embedding_dim),
-                eqx.nn.Linear(embedding_dim, num_classes, key=key5),
-            ]
-        )
-
-    def __call__(
-        self,
-        x: Float[Array, "channels height width"],
-        key: PRNGKeyArray,
-    ) -> Float[Array, "num_classes"]:
-        x = self.mlp1(x)
-        attention_keys = jr.split(key, num=self.num_layers)
-        enable_dropout = False
-        x = x.reshape(1, -1)
-        for block, attention_key in zip(self.attention_blocks, attention_keys):
-            x = block(x, enable_dropout, key=attention_key)
-            # print(x.shape)
-
-        x = x.reshape(-1)
-        x = self.mlp2(x)
-
-        return x / self.scale
 
 
 class VisionTransformer(eqx.Module):

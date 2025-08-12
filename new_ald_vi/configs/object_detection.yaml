@@ -1,0 +1,59 @@
+task: object_detection
+
+method: adaptive
+
+seed: 7272
+batch_size: 1024
+val_batch_size: 1024
+total_epochs: 150
+
+val_grid_start_point: 2.0
+val_grid_end_point: 14.0
+val_grid_n_pts: 200
+
+# logging info
+log_dir: /data/scratch/pduan/ald-vi/new_ald_vi_logs
+exp_name: null
+log_freq: 1
+
+# for adaptive method
+adaptive_train_grid_start_point: 0.0
+adaptive_train_grid_end_point: 16.0
+adaptive_train_grid_n_pts: 22500
+adaptive_n_basis_fcns: 20
+adaptive_k1: 300
+adaptive_k2: 300
+adaptive_use_loss_weight: false
+adaptive_use_stereographic_proj_norm: true
+
+coeff_model_optimizer_type: adamw
+coeff_model_optimizer_kwargs:
+  learning_rate: 1e-3
+
+suff_model_optimizer_type: adamw
+suff_model_optimizer_kwargs:
+  learning_rate: 1e-3
+
+coeff_model:
+  _target_: new_ald_vi.network.MyImageTransformer
+  hidden_dim: 256
+  sequence_len: 1
+  num_heads: 4
+  num_layers: 4
+  num_classes: ${adaptive_n_basis_fcns}
+  key: 123
+  output_scale: 3.0
+  use_stereographic_proj_norm: ${adaptive_use_stereographic_proj_norm}
+
+
+suff_model:
+  _target_: new_ald_vi.network.MyTransformer
+  in_dim: 2
+  sequence_len: 8
+  hidden_dim: 128
+  num_heads: 4
+  num_layers: 8
+  num_classes: ${adaptive_n_basis_fcns}
+  key: 456
+  output_scale: 3.0
+  use_stereographic_proj_norm: ${adaptive_use_stereographic_proj_norm}

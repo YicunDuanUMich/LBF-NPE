@@ -2,7 +2,7 @@ import torch
 from torch.distributions import Categorical, Normal, Uniform
 
 
-class CatalogPrior(object):
+class CatalogPrior:
     def __init__(
         self,
         max_objects: int,
@@ -26,9 +26,9 @@ class CatalogPrior(object):
         self.count_prior = Categorical(torch.eye(self.D)[-1].to(device))
         self.flux_prior = Normal(10 * self.min_flux, 2 * self.min_flux)
         self.loc_prior = Uniform(
-            torch.zeros(2).to(device) - self.pad * torch.ones(2).to(device),
+            torch.zeros(2).to(device) + self.pad * torch.ones(2).to(device),
             torch.tensor((self.img_height, self.img_width)).to(device)
-            + self.pad * torch.ones(2).to(device),
+            - self.pad * torch.ones(2).to(device),
         )
         self.device = device
 

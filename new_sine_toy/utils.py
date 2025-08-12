@@ -1,9 +1,5 @@
 import cloudpickle
-import einops
 import equinox as eqx
-import jax
-import jax.numpy as jnp
-import jax.random as jr
 
 
 def load_model(model, filename):
@@ -15,16 +11,14 @@ def save_model(model, filename):
     eqx.tree_serialise_leaves(filename, model)
 
 
-def save_opt_state(opt, opt_state, i, filename="state.obj"):
+def save_opt_state(opt, opt_state, i, filename):
     """Save an optimiser and its state for a model, to train later"""
     state = {"opt": opt, "opt_state": opt_state, "step": i}
-    f = open(filename, "wb")
-    cloudpickle.dump(state, f)
-    f.close()
+    with open(filename, "wb") as f:
+        cloudpickle.dump(state, f)
 
 
-def load_opt_state(filename="state.obj"):
-    f = open(filename, "rb")
-    state = cloudpickle.load(f)
-    f.close()
+def load_opt_state(filename):
+    with open(filename, "rb") as f:
+        state = cloudpickle.load(f)
     return state

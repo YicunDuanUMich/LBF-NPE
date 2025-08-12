@@ -1,161 +1,112 @@
-import math
 import os
-import sys
+import random
+import copy
 
 import einops
 import hydra
-import jax
-import jax.numpy as jnp
-import jaxwt
 import numpy as np
 import torch
-import torch.distributions as D
 
-sys.path.append("../")
 import functools
-import itertools
-import math
-from functools import partial
-from math import prod
 
 import equinox as eqx
 import jax
 import jax.numpy as jnp
 import jax.random as jr
-import jaxwt
-import matplotlib.pyplot as plt
 import optax
-from network import MLP, UNet
+
 from numpyro import distributions as dist
-from pywt import wavedec, waverec
+
+from torch.utils.tensorboard import SummaryWriter
+from pathlib import Path
+
+from two_dim_examples.spiral.val_step import adaptive_val_step, mdn_val_step, nf_val_step
+from two_dim_examples.spiral.ckpt_manager import AdaptiveCKPTManager, MDNCKPTManager, NFCKPTManager
+from two_dim_examples.spiral.simulate_data import TwoDimSimulator, BandsSimulator, RingSimulator, SpiralSimulator
 
 
-def generate_data_favi(n_pts, return_theta=False, **kwargs):
-    kwargs["device"] = "cpu"
-    prior = D.Uniform(0.0, 2 * math.pi)
-    theta = prior.sample((n_pts,))
-    b = D.Uniform(0.1, 0.5).sample((n_pts,))
-    r = b * theta
+def tensor_to_jnp(tensor: torch.Tensor):
+    return jnp.array(tensor.numpy())
 
-    obs = D.Normal(b, 1e-2).sample()
-    # sigma = 0.01
-    # x = D.Normal(obs, sigma).sample()
-    latent = torch.stack([r * torch.cos(theta), r * torch.sin(theta)]).T
-    # observed = b
-    if return_theta:
-        return (
-            jnp.array(theta),
-            jnp.array(b),
-            jnp.array(r),
-            jnp.array(latent),
-            jnp.array(obs).reshape(-1, 1),
-        )
+
+@eqx.filter_jit
+def adaptive_vmap_grad_comp(model, theta, y, tr_dict, dummy_grid, use_loss_weight):
+    assert dummy_grid.ndim == 1
+    eval_pts = tensor_to_jnp(torch.cartesian_prod(dummy_grid, dummy_grid))  # (n_pts * n_pts, 2)
+    n_pts = dummy_grid.shape[0]
+
+    # Compute the integral first
+    to_vmap = functools.partial(tr_dict["suff_model"].__call__, key=tr_dict["key"])
+    bvec = jax.vmap(to_vmap)(eval_pts)  # (n_pts * n_pts, b_fn)
+    to_vmap2 = functools.partial(model.__call__, key=tr_dict["key"])
+    coeffs = jax.vmap(to_vmap2)(y)  # (b, b_fn)
+    dotted = coeffs @ bvec.T  # (b, n_pts * n_pts)
+    dotted = jnp.clip(dotted, min=-10.0, max=10.0)
+    exped = jnp.exp(dotted)
+    exped = einops.rearrange(
+        exped, "b (dim1 dim2) -> b dim1 dim2", dim1=n_pts, dim2=n_pts
+    )
+    integrated_temp = jnp.trapezoid(exped, tensor_to_jnp(dummy_grid), axis=-1)
+    integrals = jnp.trapezoid(integrated_temp, tensor_to_jnp(dummy_grid), axis=-1)  # (b, )
+
+    # assert not jnp.any(jnp.isnan(integrals))
+    # assert not jnp.any(jnp.isnan(jnp.log(integrals)))
+    # assert not jnp.any(jnp.isinf(jnp.log(integrals)))
+
+    # Compute the dot product next
+    to_vmap3 = functools.partial(tr_dict["suff_model"].__call__, key=tr_dict["key"])
+    if use_loss_weight:
+        dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
     else:
-        return obs
+        dist_loss_weight = jnp.ones_like(theta[..., 0])
+    bvec_true = jax.vmap(to_vmap3)(theta)  # (b, b_fn)
+    nums = jnp.sum(bvec_true * coeffs, axis=-1)  # (b, )
+    nums = jnp.clip(nums, min=-10.0, max=10.0)
+    loss = (dist_loss_weight * (-1 * nums + jnp.log(integrals))).mean()
+    # assert not jnp.isnan(loss)
+    return loss
 
 
 @eqx.filter_jit
-def one_hot_nearest_index(grid: jnp.ndarray, values: jnp.ndarray) -> jnp.ndarray:
-    diff = jnp.abs(grid[:, None] - values[None, :])  # (len(grid), len(values))
-    closest_indices = jnp.argmin(diff, axis=0)  # Shape: (len(values),)
-    one_hot = jax.nn.one_hot(
-        closest_indices, grid.shape[0]
-    )  # Shape: (len(values), len(grid))
-    return one_hot
-
-
-@eqx.filter_jit
-def vmap_gradient_computation(
-    model, suff_model, theta, y, breaks, key, n_pts, eval_pts=None
-):
-    dummy_grid = jnp.linspace(-3, 3, n_pts)
+def adaptive_vmap_suff_grad_comp(suff_model, theta, y, tr_dict, dummy_grid, use_loss_weight):
+    assert dummy_grid.ndim == 1
+    eval_pts = tensor_to_jnp(torch.cartesian_prod(dummy_grid, dummy_grid))  # (n_pts * n_pts, 2)
+    n_pts = dummy_grid.shape[0]
 
     # Compute the integral first
-    # eval_pts = einops.repeat(eval_pts, "b d -> b 1 r d", r=2)
-    to_vmap = functools.partial(suff_model.__call__, key=key)
-    bvec = jax.vmap(to_vmap)(eval_pts)
-    # bvec = jnp.clip(bvec, min=0.0, max=1e4)
-    to_vmap2 = functools.partial(model.__call__, key=key)
+    to_vmap = functools.partial(suff_model.__call__, key=tr_dict["key"])
+    bvec = jax.vmap(to_vmap)(eval_pts)  # (n_pts * n_pts, b_fn)
+    to_vmap2 = functools.partial(tr_dict["model"].__call__, key=tr_dict["key"])
     coeffs = jax.vmap(to_vmap2)(y)
-    dotted = coeffs @ bvec.T
+    dotted = coeffs @ bvec.T  # (b, n_pts * n_pts)
     dotted = jnp.clip(dotted, min=-10.0, max=10.0)
     exped = jnp.exp(dotted)
     exped = einops.rearrange(
         exped, "b (dim1 dim2) -> b dim1 dim2", dim1=n_pts, dim2=n_pts
     )
-    integrated_temp = jnp.trapezoid(exped, dummy_grid, axis=-1)
-    integrals = jax.numpy.trapezoid(integrated_temp, dummy_grid, axis=-1)
-    # integrals = jnp.clip(integrals, min=1e-3, max=1e3)
-    # if jnp.any(jnp.isnan(integrals)):
-    #     print('debug')
-    # if jnp.any(jnp.isnan(jnp.log(integrals))):
-    #     print('debug')
-    # if jnp.any(jnp.isinf(jnp.log(integrals))):
-    #     print('debug')
+    integrated_temp = jnp.trapezoid(exped, tensor_to_jnp(dummy_grid), axis=-1)
+    integrals = jnp.trapezoid(integrated_temp, tensor_to_jnp(dummy_grid), axis=-1)
+    # assert not jnp.any(jnp.isnan(integrals))
+    # assert not jnp.any(jnp.isnan(jnp.log(integrals)))
+    # assert not jnp.any(jnp.isinf(jnp.log(integrals)))
+
     # Compute the dot product next
-    # theta = einops.repeat(theta, "b d -> b 1 r d", r=2)
-    to_vmap3 = functools.partial(suff_model.__call__, key=key)
+    to_vmap3 = functools.partial(suff_model.__call__, key=tr_dict["key"])
+    if use_loss_weight:
+        dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
+    else:
+        dist_loss_weight = jnp.ones_like(theta[..., 0])
     bvec_true = jax.vmap(to_vmap3)(theta)
-    # bvec_true = jax.vmap(suff_model)(theta)
-    # bvec_true = jnp.clip(bvec_true, min=0.0, max=1e4)
-    nums = jnp.sum(bvec_true * coeffs, axis=1)
+    nums = jnp.sum(bvec_true * coeffs, axis=-1)
     nums = jnp.clip(nums, min=-10.0, max=10.0)
-    loss = (-1 * nums + jnp.log(integrals)).mean()
-    # if jnp.isnan(loss):
-    #     print('debug here')
-    # if loss < -10.0:
-    #     print('debug')
+    loss = (dist_loss_weight * (-1 * nums + jnp.log(integrals))).mean()
+    # assert not jnp.isnan(loss)
     return loss
 
 
 @eqx.filter_jit
-def vmap_suff_gradient_computation(
-    suff_model, model, theta, y, breaks, key, n_pts, eval_pts=None
-):
-    dummy_grid = jnp.linspace(-3, 3, n_pts)
-
-    # Compute the integral first
-    # eval_pts = einops.repeat(eval_pts, "b d -> b 1 r d", r=2)
-    to_vmap = functools.partial(suff_model.__call__, key=key)
-    bvec = jax.vmap(to_vmap)(eval_pts)
-    # bvec = jnp.clip(bvec, min=0.0, max=1e4)
-    to_vmap2 = functools.partial(model.__call__, key=key)
-    coeffs = jax.vmap(to_vmap2)(y)
-    dotted = coeffs @ bvec.T
-    dotted = jnp.clip(dotted, min=-10.0, max=10.0)
-    exped = jnp.exp(dotted)
-    exped = einops.rearrange(
-        exped, "b (dim1 dim2) -> b dim1 dim2", dim1=n_pts, dim2=n_pts
-    )
-    integrated_temp = jnp.trapezoid(exped, dummy_grid, axis=-1)
-    integrals = jax.numpy.trapezoid(integrated_temp, dummy_grid, axis=-1)
-    # integrals = jnp.clip(integrals, min=1e-3, max=1e3)
-    # if jnp.any(jnp.isnan(integrals)):
-    #     print('debug')
-    # if jnp.any(jnp.isnan(jnp.log(integrals))):
-    #     print('debug')
-    # if jnp.any(jnp.isinf(jnp.log(integrals))):
-    #     print('debug')
-    # Compute the dot product next
-    # theta = einops.repeat(theta, "b d -> b 1 r d", r=2)
-    to_vmap3 = functools.partial(suff_model.__call__, key=key)
-    bvec_true = jax.vmap(to_vmap3)(theta)
-    # bvec_true = jax.vmap(suff_model)(theta)
-    # bvec_true = jnp.clip(bvec_true, min=0.0, max=1e4)
-    nums = jnp.sum(bvec_true * coeffs, axis=1)
-    nums = jnp.clip(nums, min=-10.0, max=10.0)
-    loss = (-1 * nums + jnp.log(integrals)).mean()
-    # if jnp.isnan(loss):
-    #     print('debug here')
-    # if loss < -10.0:
-    #     print('debug')
-    return loss
-
-
-@eqx.filter_jit
-def vmap_gradient_computation_mdn(model, suff_model, theta, y, *args, **kwargs):
-    key = kwargs["key"]
-    to_vmap = functools.partial(model.__call__, key=key)
+def mdn_vmap_grad_comp(model, theta, y, tr_dict):
+    to_vmap = functools.partial(model.__call__, key=tr_dict["key"])
     params = jax.vmap(to_vmap)(y)
     n_comp = params.shape[-1] // 5
     mus = params[..., : 2 * n_comp]
@@ -165,11 +116,6 @@ def vmap_gradient_computation_mdn(model, suff_model, theta, y, *args, **kwargs):
     sigmas = sigmas.reshape(-1, n_comp, 2)
     pis = pis.reshape(-1, n_comp)
 
-    # jax.debug.breakpoint()
-    # pis = einops.rearrange(pis, "b n_comp -> (b n_comp)")
-    # mus = einops.rearrange(mus, "b n_comp d -> (b n_comp) d")
-    # log_sigmas = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
-    # sigmas = jnp.clip(jnp.exp(sigmas), min=1e-6, max=1e6)
     reshaped = einops.rearrange(sigmas, "b n_comp d -> (b n_comp) d")
     cov_matrices = jax.vmap(lambda x: jnp.diag(x))(reshaped)
     cov_matrices = einops.rearrange(
@@ -179,366 +125,361 @@ def vmap_gradient_computation_mdn(model, suff_model, theta, y, *args, **kwargs):
     mixing_dist = dist.Categorical(probs=pis)
     component_dist = dist.MultivariateNormal(loc=mus, scale_tril=cov_matrices)
     mixture = dist.MixtureSameFamily(mixing_dist, component_dist)
-    eval_pts = theta
-    # jax.debug.breakpoint()
-    return -1 * mixture.log_prob(eval_pts).mean()
+    loss = -1 * mixture.log_prob(theta).mean()
+    # assert not jnp.isnan(loss)
+    return loss
 
 
 @eqx.filter_jit
-def make_step(
-    model,
-    suff_model,
-    theta,
-    y,
-    optimizer,
-    opt_state,
-    suff_optimizer,
-    suff_opt_state,
-    key,
-    method="wavelet",
-    breaks=None,
-    n_pts=20,
-    eval_pts=None,
-):
-    # Take a gradient step for the parameter model
-    loss_value1, grads = eqx.filter_value_and_grad(vmap_gradient_computation)(
-        model, suff_model, theta, y, breaks, key, n_pts, eval_pts
-    )
-    # if jnp.isnan(grads):
-    #     print('debug here')
-    updates, opt_state = optimizer.update(
-        grads, opt_state, eqx.filter(model, eqx.is_array)
-    )
-    model = eqx.apply_updates(model, updates)
-    key = jr.split(key)[0]
-    loss_value2 = 0.0
-    # loss_value2=0.0
-    # elif method == "mdn":
-    #     loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation_mdn)(
-    #         model, theta, y
-    #     )
-    # else:
-    #     raise ValueError("Invalid method. Choose 'wavelet' or 'mdn'.")
-
-    # updates, opt_state = optimizer.update(
-    #     grads, opt_state, eqx.filter(model, eqx.is_array)
-    # )
-    # model = eqx.apply_updates(model, updates)
-    # key = jr.split(key)[0]
-    return model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key
+def nf_vmap_grad_comp(model, theta, y, use_loss_weight):
+    log_prob = jax.vmap(model.log_prob, in_axes=(0, 0))(theta, y)
+    if use_loss_weight:
+        dist_loss_weight = 1 + 200 * jnp.sqrt((theta ** 2).sum(axis=-1))  # (b, )
+    else:
+        dist_loss_weight = jnp.ones_like(theta[..., 0])
+    return -1 * (dist_loss_weight * log_prob).mean()
 
 
 @eqx.filter_jit
-def make_step_suff(
-    model,
-    suff_model,
+def adaptive_make_step(
     theta,
     y,
-    optimizer,
-    opt_state,
-    suff_optimizer,
-    suff_opt_state,
-    key,
-    method="wavelet",
-    breaks=None,
-    n_pts=20,
-    eval_pts=None,
+    tr_dict,
+    dummy_grid,
+    use_loss_weight,
 ):
+    new_tr_dict = {}
+    loss_value, grads = eqx.filter_value_and_grad(adaptive_vmap_grad_comp)(
+        tr_dict["model"], theta, y, tr_dict, dummy_grid, use_loss_weight,
+    )
+    # assert not jnp.isnan(grads)
+    model_updates, new_tr_dict["opt_state"] = tr_dict["optimizer"].update(
+        grads, tr_dict["opt_state"], eqx.filter(tr_dict["model"], eqx.is_array)
+    )
+    new_tr_dict["model"] = eqx.apply_updates(tr_dict["model"], model_updates)
+    new_tr_dict["key"] = jr.split(tr_dict["key"])[0]
+    for k, v in tr_dict.items():
+        if k not in new_tr_dict:
+            new_tr_dict[k] = v
+    return new_tr_dict, loss_value
+
+
+@eqx.filter_jit
+def adaptive_make_step_suff(
+    theta,
+    y,
+    tr_dict,
+    dummy_grid,
+    use_loss_weight,
+):
+    new_tr_dict = {}
     # Take a gradient step for the sufficient statistic model
-    loss_value2, grads = eqx.filter_value_and_grad(vmap_suff_gradient_computation)(
-        suff_model, model, theta, y, breaks, key, n_pts, eval_pts
+    loss_value, grads = eqx.filter_value_and_grad(adaptive_vmap_suff_grad_comp)(
+        tr_dict["suff_model"], theta, y, tr_dict, dummy_grid, use_loss_weight,
     )
-    # if jnp.isnan(grads):
-    #     print('debug here')
-    updates, suff_opt_state = suff_optimizer.update(
-        grads, suff_opt_state, eqx.filter(suff_model, eqx.is_array)
+    # assert not jnp.isnan(grads)
+    suff_model_updates, new_tr_dict["suff_opt_state"] = tr_dict["suff_optimizer"].update(
+        grads, tr_dict["suff_opt_state"], eqx.filter(tr_dict["suff_model"], eqx.is_array)
     )
-    suff_model = eqx.apply_updates(suff_model, updates)
-    key = jr.split(key)[0]
-    loss_value1 = 0.0
-    # loss_value2=0.0
-    # elif method == "mdn":
-    #     loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation_mdn)(
-    #         model, theta, y
-    #     )
-    # else:
-    #     raise ValueError("Invalid method. Choose 'wavelet' or 'mdn'.")
-
-    # updates, opt_state = optimizer.update(
-    #     grads, opt_state, eqx.filter(model, eqx.is_array)
-    # )
-    # model = eqx.apply_updates(model, updates)
-    # key = jr.split(key)[0]
-    return model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key
+    new_tr_dict["suff_model"] = eqx.apply_updates(tr_dict["suff_model"], suff_model_updates)
+    new_tr_dict["key"] = jr.split(tr_dict["key"])[0]
+    for k, v in tr_dict.items():
+        if k not in new_tr_dict:
+            new_tr_dict[k] = v
+    return new_tr_dict, loss_value
 
 
 @eqx.filter_jit
-def make_step_mdn(
-    model,
-    suff_model,
+def mdn_make_step(
     theta,
     y,
-    optimizer,
-    opt_state,
-    suff_optimizer,
-    suff_opt_state,
-    key,
-    method="mdn",
-    breaks=None,
-    n_pts=20,
-    eval_pts=None,
+    tr_dict,
 ):
-
-    assert method == "mdn", "Method must be 'mdn' for this function."
+    new_tr_dict = {}
     # Take a gradient step for the parameter model
-    loss_value, grads = eqx.filter_value_and_grad(vmap_gradient_computation_mdn)(
-        model,
-        suff_model,
-        theta,
-        y,
-        breaks=breaks,
-        key=key,
-        n_pts=n_pts,
-        eval_pts=eval_pts,
+    loss_value, grads = eqx.filter_value_and_grad(mdn_vmap_grad_comp)(
+        tr_dict["model"], theta, y, tr_dict,
     )
 
-    updates, opt_state = optimizer.update(
-        grads, opt_state, eqx.filter(model, eqx.is_array)
+    model_updates, new_tr_dict["opt_state"] = tr_dict["optimizer"].update(
+        grads, tr_dict["opt_state"], eqx.filter(tr_dict["model"], eqx.is_array)
     )
-    model = eqx.apply_updates(model, updates)
-    key = jr.split(key)[0]
+    new_tr_dict["model"] = eqx.apply_updates(tr_dict["model"], model_updates)
+    new_tr_dict["key"] = jr.split(tr_dict["key"])[0]
+    for k, v in tr_dict.items():
+        if k not in new_tr_dict:
+            new_tr_dict[k] = v
+    return new_tr_dict, loss_value
 
-    return model, suff_model, opt_state, suff_opt_state, loss_value, 0.0, key
 
-
-def step_method(
-    key,
-    model,
-    optimizer,
-    opt_state,
-    suff_model,
-    suff_optimizer,
-    suff_opt_state,
-    method="wavelet",
-    breaks=None,
-    n_pts=20,
-    eval_pts=None,
+@eqx.filter_jit
+def nf_make_step(
+    theta,
+    y,
+    tr_dict,
+    use_loss_weight
 ):
-    k1 = 1000
-    k2 = 1000
+    new_tr_dict = {}
+    # Take a gradient step for the parameter model
+    loss_value, grads = eqx.filter_value_and_grad(nf_vmap_grad_comp)(
+        tr_dict["model"], theta, y, use_loss_weight
+    )
+
+    model_updates, new_tr_dict["opt_state"] = tr_dict["optimizer"].update(
+        grads, tr_dict["opt_state"], eqx.filter(tr_dict["model"], eqx.is_array)
+    )
+    new_tr_dict["model"] = eqx.apply_updates(tr_dict["model"], model_updates)
+    new_tr_dict["key"] = jr.split(tr_dict["key"])[0]
+    for k, v in tr_dict.items():
+        if k not in new_tr_dict:
+            new_tr_dict[k] = v
+    return new_tr_dict, loss_value
+
+
+def adaptive_step_method(
+    tr_dict,
+    global_steps_record,
+    data_simulator: TwoDimSimulator,
+    batch_size,
+    k1, 
+    k2,
+    dummy_grid,
+    use_loss_weight,
+    log_writer: SummaryWriter,
+):  
+    global_steps_record = copy.deepcopy(global_steps_record)
     for _ in range(k1):
-        true_angle, true_b, true_r, theta, y = generate_data_favi(32, True)
-
-        model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key = (
-            make_step(
-                model,
-                suff_model,
-                theta,
-                y,
-                optimizer,
-                opt_state,
-                suff_optimizer,
-                suff_opt_state,
-                key,
-                method,
-                breaks,
-                n_pts,
-                eval_pts,
-            )
-        )
-
-        # suff_model, suff_opt_state, loss, key = make_step_suff(
-        #     model, suff_model, theta, y, suff_optimizer, suff_opt_state, key, method, breaks, n_pts, eval_pts
-        # )
-
-        key = jr.split(key)[0]
-        print(f"Step, Loss: {loss_value1+loss_value2}")
+        latent_variables, y = data_simulator.generate_data_favi(batch_size)
+        tr_dict, loss_value = adaptive_make_step(latent_variables["theta"], 
+                                                    y, 
+                                                    tr_dict, 
+                                                    dummy_grid,
+                                                    use_loss_weight)
+        log_writer.add_scalar("loss/train_model", loss_value.item(), global_step=global_steps_record["k1_steps"])
+        global_steps_record["k1_steps"] += 1
 
     for _ in range(k2):
-        true_angle, true_b, true_r, theta, y = generate_data_favi(32, True)
+        latent_variables, y = data_simulator.generate_data_favi(batch_size)
+        tr_dict, loss_value = adaptive_make_step_suff(latent_variables["theta"], 
+                                                        y, 
+                                                        tr_dict, 
+                                                        dummy_grid,
+                                                        use_loss_weight)
+        log_writer.add_scalar("loss/train_suff_model", loss_value.item(), global_step=global_steps_record["k2_steps"])
+        global_steps_record["k2_steps"] += 1
 
-        model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key = (
-            make_step_suff(
-                model,
-                suff_model,
-                theta,
-                y,
-                optimizer,
-                opt_state,
-                suff_optimizer,
-                suff_opt_state,
-                key,
-                method,
-                breaks,
-                n_pts,
-                eval_pts,
+    return tr_dict, global_steps_record
+
+
+def mdn_step_method(
+    tr_dict,
+    global_steps_record,
+    data_simulator: TwoDimSimulator,
+    batch_size,
+    k,
+    log_writer: SummaryWriter,
+):  
+    global_steps_record = copy.deepcopy(global_steps_record)
+    for _ in range(k):
+        latent_variables, y = data_simulator.generate_data_favi(batch_size)
+        tr_dict, loss_value = mdn_make_step(latent_variables["theta"],
+                                            y,
+                                            tr_dict)
+        log_writer.add_scalar("loss/train_mdn_model", loss_value.item(), global_step=global_steps_record["k1_steps"])
+        global_steps_record["k1_steps"] += 1
+    return tr_dict, global_steps_record
+
+
+def nf_step_method(
+    tr_dict,
+    global_steps_record,
+    data_simulator: TwoDimSimulator,
+    batch_size,
+    k,
+    use_loss_weight,
+    log_writer: SummaryWriter,
+):  
+    global_steps_record = copy.deepcopy(global_steps_record)
+    for _ in range(k):
+        latent_variables, y = data_simulator.generate_data_favi(batch_size)
+        tr_dict, loss_value = nf_make_step(latent_variables["theta"],
+                                            y,
+                                            tr_dict,
+                                            use_loss_weight)
+        log_writer.add_scalar("loss/train_nf_model", loss_value.item(), global_step=global_steps_record["k1_steps"])
+        global_steps_record["k1_steps"] += 1
+    return tr_dict, global_steps_record
+
+
+def adaptive_setup(cfg):
+    coeff_model = hydra.utils.instantiate(cfg.coeff_model)
+    suff_model = hydra.utils.instantiate(cfg.suff_model)
+
+    dummy_grid = torch.linspace(cfg.adaptive_train_grid_start_point, 
+                                cfg.adaptive_train_grid_end_point, 
+                                cfg.adaptive_train_grid_n_pts)
+    step_fn = functools.partial(
+                adaptive_step_method,
+                batch_size=cfg.batch_size,
+                k1=cfg.adaptive_k1,
+                k2=cfg.adaptive_k2,
+                dummy_grid=dummy_grid,
+                use_loss_weight=cfg.adaptive_use_loss_weight,
             )
-        )
-        print(f"Step, Loss: {loss_value1+loss_value2}")
+    
+    if cfg.coeff_model_optimizer_type == "adamw":
+        optimizer = optax.adamw
+    elif cfg.coeff_model_optimizer_type == "sgd":
+        optimizer = optax.sgd
+    else:
+        raise NotImplementedError()
+    optimizer = optimizer(**cfg.coeff_model_optimizer_kwargs)
+    opt_state = optimizer.init(eqx.filter(coeff_model, eqx.is_inexact_array))
 
-    return (
-        key,
-        model,
-        optimizer,
-        opt_state,
-        suff_model,
-        suff_optimizer,
-        suff_opt_state,
-        loss_value1,
-        loss_value2,
-        theta,
-        y,
+    if cfg.suff_model_optimizer_type == "adamw":
+        suff_optimizer = optax.adamw(**cfg.suff_model_optimizer_kwargs)
+    elif cfg.suff_model_optimizer_type == "sgd":
+        suff_optimizer = optax.sgd(**cfg.suff_model_optimizer_kwargs)
+    else:
+        raise NotImplementedError()
+    suff_opt_state = optimizer.init(eqx.filter(suff_model, eqx.is_inexact_array))
+
+    val_dummy_grid = torch.linspace(cfg.val_grid_start_point, 
+                                    cfg.val_grid_end_point,
+                                    cfg.val_grid_n_pts)
+    val_step = functools.partial(
+        adaptive_val_step,
+        batch_size=cfg.val_batch_size,
+        seed=cfg.seed,
+        val_dummy_grid=val_dummy_grid
     )
+    return {
+        "model": coeff_model,
+        "optimizer": optimizer,
+        "opt_state": opt_state,
+        "suff_model": suff_model,
+        "suff_optimizer": suff_optimizer,
+        "suff_opt_state": suff_opt_state,
+    }, step_fn, val_step, AdaptiveCKPTManager
 
 
-def step_method_mdn(
-    key,
-    model,
-    optimizer,
-    opt_state,
-    suff_model,
-    suff_optimizer,
-    suff_opt_state,
-    method="mdn",
-    breaks=None,
-    n_pts=20,
-    eval_pts=None,
-):
+def mdn_setup(cfg):
+    mdn_model = hydra.utils.instantiate(cfg.mdn_model)
+    step_fn = functools.partial(
+                mdn_step_method,
+                batch_size=cfg.batch_size,
+                k=cfg.mdn_k,
+              )
+    if cfg.mdn_model_optimizer_type == "adamw":
+        optimizer = optax.adamw
+    elif cfg.mdn_model_optimizer_type == "sgd":
+        optimizer = optax.sgd
+    else:
+        raise NotImplementedError()
+    optimizer = optimizer(**cfg.mdn_model_optimizer_kwargs)
+    opt_state = optimizer.init(eqx.filter(mdn_model, eqx.is_inexact_array))
 
-    true_angle, true_b, true_r, theta, y = generate_data_favi(32, True)
-
-    model, suff_model, opt_state, suff_opt_state, loss_value1, loss_value2, key = (
-        make_step_mdn(
-            model,
-            suff_model,
-            theta,
-            y,
-            optimizer,
-            opt_state,
-            suff_optimizer,
-            suff_opt_state,
-            key,
-            method,
-            breaks,
-            n_pts,
-            eval_pts,
-        )
+    val_dummy_grid = torch.linspace(cfg.val_grid_start_point, 
+                                    cfg.val_grid_end_point,
+                                    cfg.val_grid_n_pts)
+    val_step = functools.partial(
+        mdn_val_step,
+        batch_size=cfg.val_batch_size,
+        seed=cfg.seed,
+        val_dummy_grid=val_dummy_grid
     )
+    return {
+        "model": mdn_model,
+        "optimizer": optimizer,
+        "opt_state": opt_state,
+    }, step_fn, val_step, MDNCKPTManager
 
-    key = jr.split(key)[0]
-    return (
-        key,
-        model,
-        optimizer,
-        opt_state,
-        suff_model,
-        suff_optimizer,
-        suff_opt_state,
-        loss_value1,
-        loss_value2,
-        theta,
-        y,
+
+def normalizing_flow_setup(cfg):
+    nf_model = hydra.utils.instantiate(cfg.nf_model)
+    step_fn = functools.partial(
+                nf_step_method,
+                batch_size=cfg.batch_size,
+                k=cfg.nf_k,
+                use_loss_weight=cfg.nf_use_loss_weight,
+              )
+    if cfg.nf_model_optimizer_type == "adamw":
+        optimizer = optax.adamw
+    elif cfg.nf_model_optimizer_type == "sgd":
+        optimizer = optax.sgd
+    else:
+        raise NotImplementedError()
+    optimizer = optimizer(**cfg.nf_model_optimizer_kwargs)
+    opt_state = optimizer.init(eqx.filter(nf_model, eqx.is_inexact_array))
+
+    val_dummy_grid = torch.linspace(cfg.val_grid_start_point, 
+                                    cfg.val_grid_end_point,
+                                    cfg.val_grid_n_pts)
+    val_step = functools.partial(
+        nf_val_step,
+        batch_size=cfg.val_batch_size,
+        seed=cfg.seed,
+        val_dummy_grid=val_dummy_grid
     )
-
-
-@eqx.filter_jit
-def chunk_array(arr, breaks):
-    splitter = breaks[:-1]
-    split_up = jnp.split(arr, splitter, axis=-1)
-    res = []
-    for i in range(4):
-        slen = int(math.sqrt(split_up[i].shape[-1]))
-        res.append(split_up[i].reshape(-1, slen, slen))
-    to_return = [res[0], (res[1], res[2], res[3])]
-    return to_return
+    return {
+        "model": nf_model,
+        "optimizer": optimizer,
+        "opt_state": opt_state,
+    }, step_fn, val_step, NFCKPTManager
 
 
 def setup(cfg):
+    task = cfg.task
     seed = cfg.seed
-    # device = "cuda:0"
     method = cfg.method
-    key = jr.key(seed)
-    key, model_key1, model_key2 = jax.random.split(key, 3)
 
-    # Compute output dimension.
-    n_pts_integral = cfg.interval_partition_size
-    n_basis_fcns = 20
-    eval_pts = jax.random.uniform(key, shape=(1, n_pts_integral, n_pts_integral))
-    logger_string = cfg.logger_string
+    if task == "bands":
+        data_simulator = BandsSimulator(sigma=0.1)
+    elif task == "ring":
+        data_simulator = RingSimulator(sigma=0.1)
+    elif task == "spiral":
+        data_simulator = SpiralSimulator(sigma=0.01)
+    else:
+        raise NotImplementedError()
+
+    key = jr.key(seed)
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    random.seed(seed)
+
     log_dir = cfg.log_dir
     if not os.path.exists(log_dir):
         os.makedirs(log_dir)
+    exp_name = cfg.exp_name
+    log_freq = cfg.log_freq
+    log_writer = SummaryWriter(log_dir=Path(log_dir) / exp_name)
 
-    if cfg.model == "transformer":
-        if method == "adaptive":
-            transformer_dict = cfg.my_transformer
-            transformer_dict.num_classes = n_basis_fcns
-        elif method == "mdn":
-            transformer_dict = cfg.my_transformer
-            transformer_dict.num_classes = 5 * cfg.mdn_num_components
-        model = hydra.utils.instantiate(transformer_dict)
-        transformer_dict.key = 456
-        transformer_dict.in_dim = 2
-        suff_model = hydra.utils.instantiate(transformer_dict)
-    else:
-        layer_sizes = cfg.mlp.layer_sizes
-        if method == "adaptive":
-            layer_sizes.append(n_basis_fcns)
-        elif method == "mdn":
-            layer_sizes.append(5 * cfg.mdn_num_components)
-
-        model = MLP(layer_sizes, key=model_key1)
-        layer_sizes[0] = 2
-        suff_model = MLP(layer_sizes, key=model_key2)
-
-    dummy_grid = jnp.linspace(-3, 3, n_pts_integral)
-    vals = torch.tensor(np.array(dummy_grid))
-    all_vals = torch.cartesian_prod(vals, vals)
-    all_vals = jnp.array(all_vals.numpy())
-    eval_pts = all_vals
-
-    optimizer = optax.adamw(1e-5)
-    opt_state = optimizer.init(eqx.filter(model, eqx.is_inexact_array))
-    suff_optimizer = optax.adamw(1e-5)
-    suff_opt_state = optimizer.init(eqx.filter(suff_model, eqx.is_inexact_array))
     if method == "adaptive":
-        step_fn = partial(
-            step_method,
-            method="adaptive",
-            breaks=None,
-            n_pts=n_pts_integral,
-            eval_pts=eval_pts,
-        )
+        tr_dict, step_fn, val_step, ckpt_manager = adaptive_setup(cfg)
     elif method == "mdn":
-        step_fn = partial(
-            step_method_mdn,
-            method="mdn",
-            breaks=None,
-            n_pts=n_pts_integral,
-            eval_pts=eval_pts,
-        )
-
-    log_freq = 5000 if method == "mdn" else 5
-
-    kwargs = {
-        "n_grid_points": n_pts_integral,
-        "n_basis_fcns": n_basis_fcns,
-        "method": method,
-        "breaks": None,
-        "eval_pts": eval_pts,
-        "logger_string": logger_string,
-        "log_dir": log_dir,
-        "log_freq": log_freq,
-    }
-
-    return (
-        step_fn,
-        key,
-        model,
-        optimizer,
-        opt_state,
-        suff_model,
-        suff_optimizer,
-        suff_opt_state,
-        kwargs,
+        tr_dict, step_fn, val_step, ckpt_manager = mdn_setup(cfg)
+    elif method == "nf":
+        tr_dict, step_fn, val_step, ckpt_manager = normalizing_flow_setup(cfg)
+    else:
+        raise NotImplementedError()
+    step_fn = functools.partial(step_fn, 
+                                log_writer=log_writer,
+                                data_simulator=data_simulator)
+    checkpoint_fn = ckpt_manager(log_path=log_dir, exp_name=exp_name, best_metric_lower_better=True).save
+    val_step_fn = functools.partial(
+        val_step,
+        data_simulator=data_simulator,
+        log_writer=log_writer,
     )
+    return {
+        "step_fn": step_fn,
+        "val_step_fn": val_step_fn,
+        "checkpoint_fn": checkpoint_fn,
+        "total_epochs": cfg.total_epochs,
+        "training_state_dict": {
+            "key": key,
+            **tr_dict,
+        },
+        "log_freq": log_freq,
+        "log_writer": log_writer,
+    }

@@ -1,0 +1,49 @@
+seed: 7272
+batch_size: 1024
+val_batch_size: 1024
+total_steps: 150
+
+# for adaptive method
+adaptive_n_basis_fcns: 9
+adaptive_k1: 300
+adaptive_k2: 300
+
+# logging info
+timestamp: ${now:%Y-%m-%d-%H-%M-%S}
+log_dir: logs
+exp_name: exp_05-02-8
+logger_string: adaptive_${timestamp}
+log_freq: 1
+
+model_optimizer_type: adamw
+model_optimizer_kwargs:
+  learning_rate: 1e-3
+
+suff_model_optimizer_type: adamw
+suff_model_optimizer_kwargs:
+  learning_rate: 1e-3
+
+
+coeff_model:
+  _target_: object_detection.network.MyImageTransformer
+  in_dim: 256
+  embedding_dim: 256
+  hidden_dim: 256
+  num_heads: 4
+  num_layers: 4
+  num_classes: ${adaptive_n_basis_fcns}
+  key: 123
+  output_scale: 3.0
+
+
+suff_model:
+  _target_: object_detection.network.MyTransformer
+  in_dim: 2
+  sequence_len: 8
+  embedding_dim: 128
+  hidden_dim: 128
+  num_heads: 4
+  num_layers: 8
+  num_classes: ${adaptive_n_basis_fcns}
+  key: 456
+  output_scale: 3.0

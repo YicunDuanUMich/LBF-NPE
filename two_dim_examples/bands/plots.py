@@ -84,8 +84,6 @@ def plot_point(
         Z = Z / Z.sum()
         sigma = 0.01
         smoothed_image = gaussian_filter(Z, sigma=sigma)
-
-        # Plot with marginals
         fig, ax = plt.subplots(nrows=2, ncols=4, figsize=(20, 10))
         ax[0, 1].pcolormesh(X.cpu().numpy(), Y.cpu().numpy(), smoothed_image)
 
@@ -118,25 +116,7 @@ def plot_point(
         # ax[0,2].axvline(true_theta[i][0], c='r')
 
         ax[1, 3].remove()
-        plt.savefig("figs/bands_{}_plot_{}_marginals.png".format(logger_string, i))
-
-        # Plot without marginals
-        fig, ax = plt.subplots(nrows=1, ncols=2, figsize=(20, 10))
-        ax[0].pcolormesh(X.cpu().numpy(), Y.cpu().numpy(), smoothed_image)
-
-        eval_pts = torch.cartesian_prod(vals, vals)
-        lps = log_post(torch.tensor(np.array(y[i])), eval_pts)
-        X, Y = torch.meshgrid(vals, vals)
-        Z = lps.view(X.shape)
-        ax[1].pcolormesh(X.numpy(), Y.numpy(), Z.exp().numpy())
-
-        ax[0].set_xticks([])
-        ax[0].set_yticks([])
-        ax[1].set_xticks([])
-        ax[1].set_yticks([])
-        plt.savefig(
-            "figs/bands_{}_plot_{}.png".format(logger_string, i), bbox_inches="tight"
-        )
+        plt.savefig("figs/bands_{}_plot_{}.png".format(logger_string, i))
 
 
 #     n_pts = n_grid_points
